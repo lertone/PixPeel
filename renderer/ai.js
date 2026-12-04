@@ -9,7 +9,7 @@
  * 推理走 ONNX Runtime Web 的 WASM 后端，完全离线；实测 640×480 约 2.6 秒。
  */
 const AISubject = (() => {
-  const A = { session: null, loading: null, failed: false, failedMsg: '', cache: null, ep: '', busy: false };
+  const A = { session: null, loading: null, failed: false, failedMsg: '', cache: null, ep: '', busy: false, gen: 0 };
   const SIZE = 320;                       // Silueta / U²-Net 的固定输入尺寸
   const INPUT_NAME = 'input.1';
   const OUTPUT_NAME = '1959';
@@ -118,11 +118,14 @@ const AISubject = (() => {
     if (!tile) throw new Error('no image');
     if (A.cache && A.cache.tile === tile.id && A.cache.src === tile.src) return A.cache;
     if (A.busy) throw new Error('busy');
+    const gen = A.gen;
     A.busy = true;
     try {
       segBusy(t('aiBusy'));
       await _yield();
       const r = await run(tile.src);
+      /* 推理期间换了图 / 清空了画布：这次结果作废，别套到新图上 */
+      if (A.gen !== gen) throw new Error('stale');
       const cc = segCC(r.full, r.w, r.h);
       const minA = Math.max(16, r.w * r.h * MIN_AREA_RATIO);
       const comps = [];
@@ -164,7 +167,8 @@ const AISubject = (() => {
     } catch (e) {
       A.lastError = String(e && e.message || e);
       segBusy('');
-      toast(t('aiFail', { e: String(e.message || e).slice(0, 60) }));
+      const msg = String(e && e.message || e);
+      if (msg !== 'busy' && msg !== 'stale') toast(t('aiFail', { e: msg.slice(0, 60) }));
       return false;
     }
   }
@@ -179,12 +183,13 @@ const AISubject = (() => {
     } catch (e) {
       A.lastError = String(e && e.message || e);
       segBusy('');
-      toast(t('aiFail', { e: String(e.message || e).slice(0, 60) }));
+      const msg = String(e && e.message || e);
+      if (msg !== 'busy' && msg !== 'stale') toast(t('aiFail', { e: msg.slice(0, 60) }));
       return false;
     }
   }
 
-  function reset() { A.cache = null; }
+  function reset() { A.cache = null; A.gen++; }
   function info() {
     return { name: t('aiModelName'), size: '44 MB', ep: A.ep, lastMs: A.lastMs || 0, ready: !!A.session };
   }
