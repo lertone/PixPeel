@@ -1,8 +1,7 @@
 /* PixPeel 拆元素引擎（与“小剪动画”里的拆元素同一套算法）。纯前端，无依赖。 */
 const uid=()=>Math.random().toString(36).slice(2,10);
 const _yield=()=>new Promise(r=>{const c=new MessageChannel();c.port1.onmessage=()=>r();c.port2.postMessage(0)});
-const SEG={src:null,layers:[],sel:new Set(),hov:null,tool:'pick',mode:'new',tol:40,merge:6,minA:.15,how:'auto',K:6,fromClip:null,lasso:null,ai:null,busy:false,seq:1,
-  aiPts:[],aiLayer:null,aiNeg:false,
+const SEG={src:null,layers:[],sel:new Set(),hov:null,tool:'pick',mode:'new',tol:40,merge:6,minA:.15,how:'auto',K:6,fromClip:null,lasso:null,busy:false,seq:1,
   tiles:[],cur:0,wall:{w:0,h:0},gap:18,tileH:520};
 
 /* ── 清空一次导入的全部状态 ──
@@ -22,9 +21,8 @@ function segReset(){
   for(const L of SEG.layers){L.m=null;L.mp=null;L.tint=null;L._cuts=null;L._srcCv=null;}
   SEG.src=null;SEG.layers=[];SEG.tiles=[];SEG.cur=0;SEG.wall={w:0,h:0};
   SEG.sel.clear();SEG.hov=null;SEG.lasso=null;SEG.fromClip=null;SEG.name='';
-  SEG.aiPts=[];SEG.aiLayer=null;SEG.aiNeg=false;
   SEG.seq=1;
-  if(SEG.ai){SEG.ai.embedded=false;SEG.ai.raw=null;SEG.ai.gen=(SEG.ai.gen||0)+1;}
+  if(typeof AISubject!=='undefined')AISubject.reset();
 }
 
 /* ── 多图拼贴墙：批量导入的图统一缩放、均分网格铺在一张大画布上 ── */
@@ -282,78 +280,48 @@ function segWand(x,y,tol){
     if(py<h-1&&!m[p+w]&&ok(p+w)){m[p+w]=1;st[sp++]=p+w}}
   return m;
 }
-/* 把一个整图蒙版并进图层：新建 / 加到所选 / 从所选减去 */
-/* 加 / 减的对象：点选中的元素 → 否则勾选了的元素 →（只有“减去”）圈到的元素 */
-function segTargets(full){
-  const {w}=SEG.src,cur=SEG.cur;
-  /* 只认当前这张图上的选中层；切图块时如果还留着别的图的选中，会按错坐标改错元素 */
-  const act=SEG.layers.find(l=>l.id===[...SEG.sel][0]&&(l.tile==null||l.tile===cur));
-  if(act)return[act];
-  const on=SEG.layers.filter(l=>l.on&&l.tile===cur);
-  const hits=SEG.layers.filter(L=>{
-    if(L.tile!==cur)return false;
-    for(let y=0;y<L.bh;y++)for(let x=0;x<L.bw;x++)if(L.m[y*L.bw+x]&&full[(L.by+y)*w+L.bx+x])return true;
-    return false;
-  });
-  /* 加 / 减 / 拆：没显式选中时，直接作用在圈到的那个元素上（最上面的一层） */
-  if(SEG.mode==='add'||SEG.mode==='sub'||SEG.mode==='split'){
-    if(hits.length)return[hits[hits.length-1]];
-    return on.length===1?on:[];
-  }
-  if(on.length)return on;
-  return hits;
+/* 当前元素：用户在元素列表 / 画面上明确点选的那一层。
+ * 「加到当前 / 从当前减去 / 拆出一块」只作用在它身上，不再自动猜“圈到的是哪一层”。
+ * 猜目标正是以前“作用错乱”的主要原因：魔棒圈到多层的交界处时，很难知道用户想改谁。 */
+function segTargetLayer(){
+  const cur=SEG.cur;
+  return SEG.layers.find(l=>SEG.sel.has(l.id)&&(l.tile==null||l.tile===cur))||null;
 }
-/** 用一份整图蒙版替换某一层（AI 连续点选 / 反选时不断修正同一层用） */
-function segReplaceLayer(L, full){
-  const {w,h}=SEG.src;
-  const nl=segLayerFromFull(full,w,h,L.name);
-  if(!nl)return null;
-  nl.color=L.color;nl.on=L.on;nl.tile=L.tile;nl.autoName=L.autoName;nl.manual=true;
-  const ix=SEG.layers.indexOf(L);
-  if(ix>=0)SEG.layers[ix]=nl;else SEG.layers.push(nl);
-  return nl;
-}
+function segTargets(){const L=segTargetLayer();return L?[L]:[]}
 function segApply(full){
   const {w,h}=SEG.src;
   /* manual：用户亲手画/加减过的蒙版，边缘处理不能再自作主张（见 segPolishMask） */
   if(SEG.mode==='new'){const nl=segLayerFromFull(full,w,h);if(!nl){toast(t('eNoSel'));return}nl.tile=SEG.cur;nl.manual=true;SEG.layers.push(nl);SEG.sel=new Set([nl.id]);return}
+  const ts=segTargets();
+  if(!ts.length){toast(t('eNeedTarget'));return}
   /* 拆出一块：选区 ∩ 当前元素 → 独立的新元素；原元素只保留剩下的部分 */
   if(SEG.mode==='split'){
-    const ts=segTargets(full);
-    if(!ts.length){toast(t('eNeedSel'));return}
-    let added=null;
-    for(const L of ts){
-      const cur=segFull(L);
-      const keep=new Uint8Array(cur.length),take=new Uint8Array(cur.length);let hit=0;
-      for(let i=0;i<cur.length;i++){if(cur[i]){if(full[i]){take[i]=1;hit++}else keep[i]=1}}
-      if(!hit)continue;
-      const ix=SEG.layers.indexOf(L);
-      const rest=segLayerFromFull(keep,w,h,L.name);
-      let at=ix;
-      if(rest){rest.color=L.color;rest.on=L.on;rest.tile=L.tile;rest.autoName=L.autoName;rest.manual=true;SEG.layers[ix]=rest;at=ix+1}
-      else SEG.layers.splice(ix,1);
-      const part=segLayerFromFull(take,w,h,t('splitPart',{n:L.name}));
-      if(part){part.color=L.color;part.on=true;part.tile=L.tile;part.manual=true;part.autoName=null;SEG.layers.splice(at,0,part);added=part}
-    }
-    if(!added){toast(t('eSplitNone'));return}
-    SEG.sel=new Set([added.id]);return;
+    const L=ts[0],cur=segFull(L);
+    const keep=new Uint8Array(cur.length),take=new Uint8Array(cur.length);let hit=0;
+    for(let i=0;i<cur.length;i++){if(cur[i]){if(full[i]){take[i]=1;hit++}else keep[i]=1}}
+    if(!hit){toast(t('eSplitNone'));return}
+    const ix=SEG.layers.indexOf(L);
+    const rest=segLayerFromFull(keep,w,h,L.name);
+    let at=ix;
+    if(rest){rest.color=L.color;rest.on=L.on;rest.tile=L.tile;rest.autoName=L.autoName;rest.manual=true;SEG.layers[ix]=rest;at=ix+1}
+    else SEG.layers.splice(ix,1);
+    const part=segLayerFromFull(take,w,h,t('splitPart',{n:L.name}));
+    if(!part){toast(t('eSplitNone'));return}
+    part.color=L.color;part.on=true;part.tile=L.tile;part.manual=true;part.autoName=null;
+    SEG.layers.splice(at,0,part);
+    SEG.sel=new Set([part.id]);return;
   }
-  const ts=segTargets(full);
-  if(!ts.length){toast(t(SEG.mode==='add'?'eNeedSel':'eNoHit'));return}
-  let last=null,changed=0;
-  for(const L of ts){
-    const cur=segFull(L);let ch=0;
-    for(let i=0;i<cur.length;i++){
-      if(SEG.mode==='add'){if(full[i]&&!cur[i]){cur[i]=1;ch++}}
-      else if(full[i]&&cur[i]){cur[i]=0;ch++}
-    }
-    if(!ch)continue;
-    const nl=segLayerFromFull(cur,w,h,L.name),ix=SEG.layers.indexOf(L);
-    if(!nl){SEG.layers.splice(ix,1);SEG.sel.delete(L.id);changed++;continue}
-    nl.color=L.color;nl.on=true;nl.tile=L.tile;nl.autoName=L.autoName;nl.manual=true;SEG.layers[ix]=nl;last=nl;changed++;
+  const L=ts[0],cur=segFull(L);let ch=0;
+  for(let i=0;i<cur.length;i++){
+    if(SEG.mode==='add'){if(full[i]&&!cur[i]){cur[i]=1;ch++}}
+    else if(full[i]&&cur[i]){cur[i]=0;ch++}
   }
-  if(!changed){toast(t('eNoChange'));return}
-  SEG.sel=last?new Set([last.id]):new Set();
+  if(!ch){toast(t('eNoChange'));return}
+  const ix=SEG.layers.indexOf(L);
+  const nl=segLayerFromFull(cur,w,h,L.name);
+  if(!nl){SEG.layers.splice(ix,1);SEG.sel=new Set();return}
+  nl.color=L.color;nl.on=true;nl.tile=L.tile;nl.autoName=L.autoName;nl.manual=true;
+  SEG.layers[ix]=nl;SEG.sel=new Set([nl.id]);
 }
 /* ── 边缘处理：补小缺口 + 润化边缘（默认开启） ──
  * 拆出来的元素边缘常有三种毛病：细小的断口、1px 锯齿、边缘发虚。
@@ -545,178 +513,5 @@ function segSmoothEdge(g,W,H){
   }
   for(let i=0;i<n;i++)d[i*4+3]=Math.max(0,Math.min(255,Math.round(out[i])));
   g.putImageData(id,0,0);
-}
-/* ── AI 点选（SlimSAM，放在 Worker 里，需联网下载模型） ── */
-/* 模型有两种：量化版（q8，默认）和浮点版。
- * 量化：模型小（十几 MB）、下载快、省内存，日常够用；
- * 浮点：精度略高，但体积和内存都要多一倍多，机器够好再换。 */
-let AI_MODE = 'q8';
-/* 浮点版在内存不够的机器上会加载失败（甚至把标签页拖垮）。
- * 一旦失败就自动降级回量化版重试一次，只降级一次，不来回横跳。 */
-let AI_DOWNGRADED = false;
-function aiSetMode(m) {
-  const n = (m === 'fp32') ? 'fp32' : 'q8';
-  if (n === AI_MODE) return;
-  AI_MODE = n;
-  if (SEG.ai) { try { SEG.ai.w.terminate(); URL.revokeObjectURL(SEG.ai.url); } catch (e) { } SEG.ai = null; }
-}
-/** 浮点版加载失败 → 换回量化版，返回 true 表示已降级 */
-function aiFallbackToQ8() {
-  if (AI_MODE !== 'fp32' || AI_DOWNGRADED) return false;
-  AI_DOWNGRADED = true;
-  aiSetMode('q8');
-  return true;
-}
-const aiCacheKey = () => 'pp_ai_' + AI_MODE;
-const aiCached = () => { try { return localStorage.getItem(aiCacheKey()) === '1'; } catch (e) { return false; } };
-const aiMarkReady = () => { try { localStorage.setItem(aiCacheKey(), '1'); } catch (e) { } };
-
-/* 两种模型的体积和需求，写在面板上给用户看 */
-const AI_META = {
-  q8: { size: '15–40 MB', req: 'aiReqQ' },
-  fp32: { size: '40–100 MB', req: 'aiReqF' }
-};
-function aiInfo() {
-  const m = AI_META[AI_MODE] || AI_META.q8;
-  return { mode: AI_MODE, size: m.size, req: m.req, ready: aiCached() };
-}
-/** 提前把模型下好（点了 AI 点选再下也行，这里可以手动触发） */
-async function aiDownload() {
-  const A = segAIWorker();
-  if (A.ready) { aiMarkReady(); return true; }
-  segBusy(t('aiDlModel', { size: aiInfo().size }));
-  try { await segAIcall({ t: 'init' }, 'ready'); A.ready = true; aiMarkReady(); segBusy(''); toast(t('aiDlDone')); return true; }
-  catch (e) {
-    segBusy('');
-    /* 浮点版扛不住？自动换量化版再试一次 */
-    if (aiFallbackToQ8()) { toast(t('aiFallback')); return await aiDownload(); }
-    toast(t('aiDlFail', { e: String(e.message || e).slice(0, 60) })); return false;
-  }
-}
-/** 换模型：把旧的 worker 停掉，下次点 AI 就用新的那套权重 */
-function aiSwap() {
-  aiSetMode(AI_MODE === 'q8' ? 'fp32' : 'q8');
-  if (SEG.ai) { try { SEG.ai.w.terminate(); URL.revokeObjectURL(SEG.ai.url); } catch (e) { } SEG.ai = null; }
-  aiSetMode(AI_MODE);
-  return aiInfo();
-}
-/** AI 工具面板：显示当前用的是哪个模型、多大、要不要先下载 */
-function aiPanel() {
-  const i = aiInfo();
-  const name = i.mode === 'fp32' ? t('aiModelF') : t('aiModelQ');
-  return `<div class="aibox">
-    <div class="airow"><span>${t('aiNow')}</span><b>${name}</b></div>
-    <div class="airow"><span>${t('aiModelSize')}</span><span>${i.size}</span></div>
-    <div class="airow"><span>${t('aiReq')}</span><span>${t(i.req)}</span></div>
-    <div class="airow"><span>${t('aiState')}</span><span>${i.ready ? t('aiReady') : t('aiNotReady')}</span></div>
-    <div class="chips">
-      <button class="btn sm" id="aiDl">${i.ready ? t('aiRedl') : t('aiDl')}</button>
-      <button class="btn sm" id="aiSwap">${i.mode === 'q8' ? t('aiUseF') : t('aiUseQ')}</button>
-    </div>
-  </div>`;
-}
-/** 面板按钮的点击处理（在 segParams 渲染完之后调用） */
-function aiBind() {
-  const dl = document.querySelector('#aiDl'); if (dl) dl.onclick = () => aiDownload();
-  const sw = document.querySelector('#aiSwap'); if (sw) sw.onclick = () => { aiSwap(); if (segParams) segParams(); toast(t('aiSwapped', { m: AI_MODE === 'fp32' ? t('aiModelF') : t('aiModelQ') })); };
-}
-
-function segAIWorker(){
-  if(SEG.ai)return SEG.ai;
-  const M=JSON.stringify({lib:t('aiLib'),libFail:t('aiLibFail'),pick:t('aiPick'),from:t('aiFrom'),modelFail:t('aiModelFail')});
-  const DT=JSON.stringify(AI_MODE === 'fp32' ? null : 'q8');
-  const code=`const M=${M};const DT=${DT};let model,proc,emb,raw,RI;
-  const ID='Xenova/slimsam-77-uniform';
-  const fast=urls=>{const ctl=urls.map(()=>new AbortController());const to=setTimeout(()=>ctl.forEach(c=>c.abort()),6000);return Promise.any(urls.map((u,i)=>fetch(u,{signal:ctl[i].signal,cache:'no-store'}).then(r=>{if(!r.ok)throw 0;ctl.forEach((c,j)=>j!==i&&c.abort());return u}))).then(u=>{clearTimeout(to);return u}).catch(()=>{clearTimeout(to);return null})};
-  self.onmessage=async e=>{const m=e.data;try{
-   if(m.t==='init'){
-     let T=null;postMessage({t:'st',msg:M.lib});
-     for(const u of ['https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.0.2/+esm','https://fastly.jsdelivr.net/npm/@huggingface/transformers@3.0.2/+esm','https://unpkg.com/@huggingface/transformers@3.0.2/+esm']){try{T=await import(u);break}catch(x){}}
-     if(!T)throw new Error(M.libFail);
-     T.env.allowLocalModels=false;RI=T.RawImage;
-     postMessage({t:'st',msg:M.pick});
-     const hosts=['https://huggingface.co','https://hf-mirror.com'];
-     const ok=await fast(hosts.map(h=>h+'/'+ID+'/resolve/main/config.json'));
-     const order=ok?[hosts.find(h=>ok.startsWith(h)),...hosts.filter(h=>!ok.startsWith(h))]:hosts.slice().reverse();
-     const files={},pg=p=>{if(p.file&&p.total){files[p.file]={l:p.loaded||0,t:p.total};let l=0,t=0;for(const k in files){l+=files[k].l;t+=files[k].t}postMessage({t:'prog',l,tt:t})}};
-     let lastErr=null;
-     for(const h of order){
-       T.env.remoteHost=h+'/';
-       for(const dt of (DT?[DT,null]:[null])){
-         try{postMessage({t:'st',msg:M.from.replace('{h}',h.replace('https://',''))});
-           const o={progress_callback:pg};if(dt)o.dtype=dt;
-           model=await T.SamModel.from_pretrained(ID,o);proc=await T.AutoProcessor.from_pretrained(ID);lastErr=null;break}catch(x){lastErr=x;model=null}
-       }
-       if(model)break;
-     }
-     if(!model)throw lastErr||new Error(M.modelFail);
-     postMessage({t:'ready'})}
-   else if(m.t==='embed'){raw=await RI.fromBlob(m.blob);const inp=await proc(raw);emb=await model.get_image_embeddings(inp);postMessage({t:'embedded'})}
-   else if(m.t==='click'){const opt={input_points:[[m.pts]]};if(m.labels&&m.labels.some(l=>!l))opt.input_labels=[[m.labels]];const inputs=await proc(raw,opt);const out=await model({...emb,...inputs});
-     const masks=await proc.post_process_masks(out.pred_masks,inputs.original_sizes,inputs.reshaped_input_sizes);
-     const t=masks[0],d=t.dims,H=d[d.length-2],W=d[d.length-1],sc=out.iou_scores.data;let bi=0;for(let i=1;i<sc.length;i++)if(sc[i]>sc[bi])bi=i;
-     const o=new Uint8Array(W*H),off=bi*W*H;for(let i=0;i<W*H;i++)o[i]=t.data[off+i]?1:0;postMessage({t:'mask',m:o,W,H},[o.buffer])}
-  }catch(err){postMessage({t:'err',msg:String(err&&err.message||err)})}}`;
-  const url=URL.createObjectURL(new Blob([code],{type:'text/javascript'}));
-  const w=new Worker(url);SEG.ai={w,ready:false,embedded:false,url,gen:0};return SEG.ai;
-}
-function segAIcall(msg,want,transfer){
-  const A=segAIWorker();
-  return new Promise((res,rej)=>{
-    const h=e=>{const d=e.data;
-      if(d.t==='st'){segBusy(d.msg);return}
-      if(d.t==='prog'){const mb=x=>(x/1048576).toFixed(1);segBusy(t('aiDl',{l:mb(d.l),t:mb(d.tt)}));return}
-      if(d.t==='err'){A.w.removeEventListener('message',h);rej(new Error(d.msg));return}
-      if(d.t===want){A.w.removeEventListener('message',h);res(d)}};
-    A.w.addEventListener('message',h);A.w.postMessage(msg,transfer||[]);
-  });
-}
-async function segAIClick(x,y,neg){
-  const A=segAIWorker();
-  /* 导入新图时 segReset 会把 gen 加一：这期间还在跑的 embedding / 点击结果都作废，
-     否则会用上一张图的 embedding 去算新图的蒙版（同尺寸时连尺寸检查都拦不住）。 */
-  const gen=A.gen||0, stale=()=>A.gen!==gen;
-  /* 新点落在上一轮的图层外面 → 用户多半在点另一个东西，自动开一轮新的提示点 */
-  if(!neg&&SEG.aiLayer){
-    const L=SEG.layers.find(l=>l.id===SEG.aiLayer);
-    if(!L)SEG.aiLayer=null;
-    else if(x<L.bx-6||x>L.bx+L.bw+6||y<L.by-6||y>L.by+L.bh+6){SEG.aiPts=[];SEG.aiLayer=null}
-  }
-  if(neg&&!SEG.aiPts.some(p=>!p.neg)){toast(t('aiNeedPos'));return}
-  SEG.aiPts.push({x,y,neg:!!neg});
-  if(SEG.aiPts.length>16)SEG.aiPts.shift();
-  /* 先把提示点画出来：即使模型还在下载 / 失败，用户也能看到自己点了什么 */
-  segRender();
-  if(typeof segParams==='function')segParams();
-  try{
-    if(!A.ready){segBusy(aiCached()?t('aiSee'):t('aiLoad'));await segAIcall({t:'init'},'ready');A.ready=true;aiMarkReady()}
-    if(stale())return;
-    if(!A.embedded){segBusy(t('aiSee'));const bl=await new Promise(r=>SEG.src.cv.toBlob(r,'image/png'));await segAIcall({t:'embed',blob:bl},'embedded');if(stale())return;A.embedded=true}
-    segBusy(SEG.aiPts.length>1?t('aiRefine',{n:SEG.aiPts.length}):t('aiFind'));
-    const d=await segAIcall({t:'click',pts:SEG.aiPts.map(p=>[p.x,p.y]),labels:SEG.aiPts.map(p=>p.neg?0:1)},'mask');
-    segBusy('');
-    if(stale())return;
-    const {w,h}=SEG.src;if(d.W!==w||d.H!==h){toast(t('aiSize'));return}
-    const target=SEG.aiLayer?SEG.layers.find(l=>l.id===SEG.aiLayer):null;
-    if(target){
-      /* 同一轮里继续点：直接替换这一层的蒙版，越点越准，不会越点越多层 */
-      const nl=segReplaceLayer(target,d.m);
-      if(nl){SEG.aiLayer=nl.id;SEG.sel=new Set([nl.id])}
-    }else{
-      segApply(d.m);
-      const id=[...SEG.sel][0]||null;SEG.aiLayer=id;
-    }
-    segRender();
-  }catch(e){
-    segBusy('');console.warn(e);segRender();
-    /* 浮点版在这台机器上起不来？自动换量化版重试一次 */
-    if(aiFallbackToQ8()){
-      toast(t('aiFallback'));
-      try{ SEG.ai=null; SEG.aiPts.pop(); await segAIClick(x,y,neg); }
-      catch(e2){ console.warn(e2); toast(t('aiFail',{e:String(e2.message||e2).slice(0,60)})); }
-      return;
-    }
-    toast(t('aiFail',{e:String(e.message||e).slice(0,60)}));
-  }
 }
 function segBusy(t){const b=$('#segBusy');if(!b)return;b.textContent=t||'';b.style.display=t?'grid':'none'}

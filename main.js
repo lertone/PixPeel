@@ -38,7 +38,6 @@ const DEFAULTS = () => ({
   edgeGap: 4,
   softEdge: 0,
   srModel: true,
-  aiModel: 'q8',
   notify: true,
   openAtLogin: false,
   linkEnabled: true,
@@ -551,7 +550,9 @@ function ipc() {
   /* 高清模型 / ORT WASM 从 asar 里按白名单读取（file:// 下 fetch 不到这些大文件） */
   const SR_ASSETS = {
     'sr/model.onnx': path.join(__dirname, 'renderer', 'vendor', 'models', 'realesr-general-x4v3.onnx'),
-    'sr/ort-wasm-simd-threaded.wasm': path.join(__dirname, 'renderer', 'vendor', 'ort', 'ort-wasm-simd-threaded.wasm')
+    'ai/model.onnx': path.join(__dirname, 'renderer', 'vendor', 'models', 'silueta.onnx'),
+    'sr/ort-wasm-simd-threaded.wasm': path.join(__dirname, 'renderer', 'vendor', 'ort', 'ort-wasm-simd-threaded.wasm'),
+    'sr/ort-wasm-simd-threaded.jsep.wasm': path.join(__dirname, 'renderer', 'vendor', 'ort', 'ort-wasm-simd-threaded.jsep.wasm')
   };
   ipcMain.handle('asset:read', (e, name) => {
     const p = SR_ASSETS[String(name || '')];

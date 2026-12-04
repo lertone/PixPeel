@@ -15,6 +15,9 @@ async function srEnsure() {
       if (typeof ort === 'undefined') throw new Error('onnxruntime-web not loaded');
       const model = await api.readAsset('sr/model.onnx');
       if (!model) throw new Error('SR assets missing');
+      /* AI 抠主体可能已经设过 wasmBinary；先清掉再试 WebGPU，
+         否则 WebGPU 后端初始化会报 `d is not a function`。 */
+      if (ort.env && ort.env.wasm) ort.env.wasm.wasmBinary = undefined;
       /* WebGPU 快得多（约 0.55s/块），没有 WebGPU 时退回 WASM（约 3s/块）。
          wasmBinary 只能在真的走 WASM 时设置，提前设置会干扰 WebGPU 后端初始化。 */
       try {
@@ -23,7 +26,8 @@ async function srEnsure() {
       } catch (gpuErr) {
         console.warn('WebGPU unavailable, falling back to WASM', gpuErr);
         SR.gpuError = String(gpuErr && gpuErr.message || gpuErr);
-        const wasm = await api.readAsset('sr/ort-wasm-simd-threaded.wasm');
+        /* 和 AI 一样：ort.all.min.js 是 jsep 构建，WASM 后端要用 jsep 的 wasm。 */
+        const wasm = await api.readAsset('sr/ort-wasm-simd-threaded.jsep.wasm');
         if (!wasm) throw new Error('WASM runtime missing');
         ort.env.wasm.numThreads = 1;
         ort.env.wasm.proxy = false;

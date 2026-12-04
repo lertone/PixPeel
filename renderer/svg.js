@@ -24,6 +24,66 @@ function svgSanitize(el) {
   return el;
 }
 
+/* 把一段 SVG 源码 / 片段变成可挂载的 SVG 根节点。
+ * 支持完整 <svg>、HTML 里夹的 <svg>，以及只贴 <path>/<rect> 的片段。
+ * 动画（<animate> / <style>）原样保留；脚本、外链和事件属性由 svgSanitize 清掉。 */
+function svgFromCode(code) {
+  const txt = String(code || '').trim();
+  if (!txt) return null;
+  const parse = (s) => {
+    try {
+      const doc = new DOMParser().parseFromString(s, 'image/svg+xml');
+      if (doc.querySelector('parsererror')) return null;
+      const root = doc.documentElement;
+      return root && root.nodeName.toLowerCase() === 'svg' ? root : null;
+    } catch (e) { return null; }
+  };
+  let svg = parse(txt);
+  if (!svg) {
+    const m = txt.match(/<svg[\s\S]*?<\/svg>/i);
+    if (m) svg = parse(m[0]);
+  }
+  if (!svg) svg = parse(`<svg xmlns="${SVGNS}" viewBox="0 0 512 512">${txt}</svg>`);
+  if (!svg) {
+    try {
+      const h = new DOMParser().parseFromString(txt, 'text/html');
+      svg = h.querySelector('svg') || null;
+    } catch (e) { svg = null; }
+  }
+  if (!svg) return null;
+  /* HTML 解析出来的节点在 XHTML 命名空间，挂到 SVG 画布前先克隆到 SVG 文档 */
+  if (svg.namespaceURI !== SVGNS) {
+    try { svg = document.implementation.createDocument(SVGNS, 'svg', null).importNode(svg, true); }
+    catch (e) { return null; }
+  }
+  return svgSanitize(svg);
+}
+function svgCodeDialog(cb) {
+  let m = $('#svgCodeModal');
+  if (!m) {
+    m = document.createElement('div');
+    m.id = 'svgCodeModal';
+    m.innerHTML = `<div class="card"><header><span id="svgCodeTitle"></span><span class="sp"></span><button class="btn sm" id="svgCodeX">${t('close')}</button></header>
+      <div class="svgCodeBody"><textarea id="svgCodeArea" spellcheck="false" placeholder="&lt;svg viewBox=&quot;0 0 100 100&quot;&gt;…&lt;/svg&gt;"></textarea>
+      <div class="tip">${t('svgPasteTip')}</div>
+      <div class="chips" style="justify-content:flex-end"><button class="btn" id="svgCodeCancel">${t('close')}</button><button class="btn primary" id="svgCodeOk">${t('svgPasteOk')}</button></div></div></div>`;
+    document.body.appendChild(m);
+  }
+  const area = $('#svgCodeArea');
+  $('#svgCodeTitle').textContent = t('svgPasteTitle');
+  const close = () => m.classList.remove('on');
+  $('#svgCodeX').onclick = close; $('#svgCodeCancel').onclick = close;
+  m.onclick = (e) => { if (e.target === m) close(); };
+  m.onkeydown = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
+  $('#svgCodeOk').onclick = () => {
+    const svg = svgFromCode(area.value);
+    if (!svg) { toast(t('svgPasteBad')); return; }
+    close(); cb(svg);
+  };
+  m.classList.add('on');
+  setTimeout(() => area.focus(), 0);
+}
+
 /* ───────────────────────── SVG 库 ───────────────────────── */
 const SvgLib = (() => {
   async function render() {
@@ -34,7 +94,7 @@ const SvgLib = (() => {
     const groups = {};
     for (const it of list) { const g = it.group || t('noGroup'); (groups[g] = groups[g] || []).push(it); }
     el.innerHTML = `<div class="page"><div class="libHead"><h2 class="pt">${t('svgLibTitle')}</h2><span class="sp"></span>
-      <button class="btn" id="svgImp">${t('svgImpBtn')}</button><button class="btn ghost" id="svgRef">${t('libRefresh')}</button><button class="btn danger" id="svgClear">${t('libClear')}</button></div>
+      <button class="btn" id="svgImp">${t('svgImpBtn')}</button><button class="btn" id="svgPaste">${t('svgPasteBtn')}</button><button class="btn ghost" id="svgRef">${t('libRefresh')}</button><button class="btn danger" id="svgClear">${t('libClear')}</button></div>
       <p class="lead">${t('svgLibLead', { n: list.length })}</p>
       ${list.length ? Object.entries(groups).map(([g, items]) => `<div class="gh"><b>${esc(g)}</b><span>${t('nItems', { n: items.length })}</span></div>
         <div class="grid">${items.map(it => `<div class="cell" data-rel="${esc(it.rel)}">
@@ -45,6 +105,7 @@ const SvgLib = (() => {
           <button class="btn sm danger ico" data-act="del" title="${t('delTip')}" aria-label="${t('del')}">${IC.trash}</button></div></div>`).join('')}</div>`).join('')
         : `<div class="blank"><b>${t('svgLibEmptyT')}</b><span>${t('svgLibEmptyD')}</span></div>`}</div>`;
     $('#svgImp').onclick = pick;
+    $('#svgPaste').onclick = paste;
     $('#svgRef').onclick = render;
     $('#svgClear').onclick = () => clearAllPending('#v-svglib', 'libClearUndo', 'libCleared');
     el.onclick = async (e) => {
@@ -83,7 +144,14 @@ const SvgLib = (() => {
       if (r && r.ok) { toast(t('svgImported')); render(); } else toast(t('saveFail'));
     } catch (e) { console.error('SvgLib.importFile', e); toast(t('svgBad')); }
   }
-  return { render, importFile, pick };
+  /* 粘贴代码：直接解析成 SVG 画布，可含 SMIL / CSS 动画 */
+  function paste() {
+    svgCodeDialog((svg) => {
+      SvgCanvas.openSvg(svg, 'pasted.svg');
+      showView('svgcanvas');
+    });
+  }
+  return { render, importFile, pick, paste };
 })();
 
 /* ───────────────────────── SVG 画布 ───────────────────────── */
@@ -138,7 +206,7 @@ const SvgCanvas = (() => {
       k.parentNode.insertBefore(g, k);
       g.appendChild(k);
       const nm = k.id || k.getAttribute('data-name') || k.nodeName;
-      S.layers.push({ g, el: k, name: nm, x: 0, y: 0, s: 1, r: 0, op: 1, vis: true, bb: null });
+      S.layers.push({ g, el: k, name: nm, x: 0, y: 0, s: 1, sx: 1, sy: 1, r: 0, op: 1, vis: true, bb: null, tint: '#52e3bd', tintOn: false });
     }
     S.sel = null; S.multi.clear(); S.fit = true;
     mount();
@@ -159,12 +227,38 @@ const SvgCanvas = (() => {
     } catch (e) { console.error('SvgCanvas.openFile', e); toast(t('svgBad')); }
   }
 
-  /* 变换：绕「图层自身内容的中心」旋转缩放，而不是绕画布原点 */
+  /* 变换：绕「图层自身内容的中心」旋转缩放，而不是绕画布原点。
+     sx / sy 是横向 / 纵向的独立比例，用来单独调宽高。 */
   function apply(L) {
-    const c = center(L);
-    L.g.setAttribute('transform', `translate(${L.x} ${L.y}) translate(${c.x} ${c.y}) rotate(${L.r}) scale(${L.s}) translate(${-c.x} ${-c.y})`);
+    const c = center(L), sx = (L.sx == null ? 1 : L.sx), sy = (L.sy == null ? 1 : L.sy);
+    L.g.setAttribute('transform', `translate(${L.x} ${L.y}) translate(${c.x} ${c.y}) rotate(${L.r}) scale(${L.s * sx} ${L.s * sy}) translate(${-c.x} ${-c.y})`);
     L.g.setAttribute('opacity', L.op);
     L.g.style.display = L.vis ? '' : 'none';
+    svgPaint(L);
+  }
+  /* 给 SVG 图层整体换色：只改有显式颜色或能继承的图形，不动 fill="none" / 渐变。
+     原始属性存在 DOM 节点上，关闭着色时还原。 */
+  const TINT_TAGS = new Set(['path', 'rect', 'circle', 'ellipse', 'polygon', 'polyline', 'line', 'text', 'tspan', 'use']);
+  function svgPaint(L) {
+    if (!L.el) return;
+    const key = (L.tintOn ? 1 : 0) + '|' + (L.tint || '');
+    if (L.__paintKey === key) return;
+    L.__paintKey = key;
+    const nodes = [L.el, ...L.el.querySelectorAll('*')];
+    for (const n of nodes) {
+      if (!TINT_TAGS.has(n.nodeName.toLowerCase())) continue;
+      if (n.__origFill === undefined) { n.__origFill = n.getAttribute('fill'); n.__origStroke = n.getAttribute('stroke'); }
+      if (L.tintOn && L.tint) {
+        const f = n.__origFill;
+        if (f == null || (f !== 'none' && !/^url\(/i.test(f))) n.setAttribute('fill', L.tint);
+        const s = n.__origStroke;
+        if (s != null && s !== 'none' && !/^url\(/i.test(s)) n.setAttribute('stroke', L.tint);
+      } else if (n.__origFill !== undefined) {
+        if (n.__origFill == null) n.removeAttribute('fill'); else n.setAttribute('fill', n.__origFill);
+        if (n.__origStroke == null) n.removeAttribute('stroke'); else n.setAttribute('stroke', n.__origStroke);
+      }
+    }
+    if (L.tintOn && L.tint) L.el.setAttribute('color', L.tint); else L.el.removeAttribute('color');
   }
   function sel() { return S.layers.find(l => l === S.sel) || null; }
   /** 当前选中的图层（多选时返回全部） */
@@ -187,6 +281,7 @@ const SvgCanvas = (() => {
         <div class="sv-bar">
           <div class="sv-g"><span>${t('svgFile')}</span><b id="svgName"></b></div>
           <div class="sv-g"><button class="btn sm" id="svgImp">${t('svgImpBtn')}</button>
+            <button class="btn sm" id="svgPasteCv">${t('svgPasteBtn')}</button>
             <button class="btn sm" id="svgSaveLib">${t('svgSaveLib')}</button>
             <button class="btn sm" id="svgExp">${t('svgExp')}</button>
             <button class="btn sm" id="svgPng">${t('svgPng')}</button>
@@ -218,6 +313,7 @@ const SvgCanvas = (() => {
     $('#svgName').textContent = S.name + '  ' + S.w + '×' + S.h + (S.bitmap ? '  · ' + t('svgBitmapTag') : '  · ' + t('svgVectorTag'));
     $('#svgName').title = S.bitmap ? t('svgBitmapNote') : '';
     $('#svgImp').onclick = () => SvgLib.pick();
+    $('#svgPasteCv').onclick = () => svgCodeDialog((svg) => openSvg(svg, 'pasted.svg'));
     $('#svgSaveLib').onclick = saveToLib;
     $('#svgExp').onclick = exportSvg;
     $('#svgPng').onclick = exportPng;
@@ -242,11 +338,13 @@ const SvgCanvas = (() => {
   /* 还没打开 SVG 时的空状态 */
   function emptyState(host) {
     host.innerHTML = `<div class="page"><div class="tip">${t('svgNoFile')}</div>
-      <div style="margin-top:14px;display:flex;gap:8px;justify-content:center">
+      <div style="margin-top:14px;display:flex;gap:8px;justify-content:center;flex-wrap:wrap">
         <button class="btn" id="svgEmptyImp">${t('svgImpBtn')}</button>
+        <button class="btn" id="svgEmptyPaste">${t('svgPasteBtn')}</button>
         <button class="btn" id="svgEmptyLib">${t('svgLibTitle')}</button>
       </div></div>`;
     const b1 = $('#svgEmptyImp'); if (b1) b1.onclick = () => SvgLib.pick();
+    const bp = $('#svgEmptyPaste'); if (bp) bp.onclick = () => svgCodeDialog((svg) => openSvg(svg, 'pasted.svg'));
     const b2 = $('#svgEmptyLib'); if (b2) b2.onclick = () => showView('svglib');
   }
 
@@ -285,9 +383,10 @@ const SvgCanvas = (() => {
   function corners(L) {
     const b = bbox(L), c = center(L);
     const rad = L.r * Math.PI / 180, cs = Math.cos(rad), sn = Math.sin(rad);
+    const sx = L.s * (L.sx == null ? 1 : L.sx), sy = L.s * (L.sy == null ? 1 : L.sy);
     const raw = [[b.x, b.y], [b.x + b.w, b.y], [b.x + b.w, b.y + b.h], [b.x, b.y + b.h]];
     return raw.map(([px, py]) => {
-      const ux = (px - c.x) * L.s, uy = (py - c.y) * L.s;
+      const ux = (px - c.x) * sx, uy = (py - c.y) * sy;
       const rx = ux * cs - uy * sn, ry = ux * sn + uy * cs;
       return { x: S.x + (c.x + rx + L.x) * S.z, y: S.y + (c.y + ry + L.y) * S.z };
     });
@@ -483,6 +582,10 @@ const SvgCanvas = (() => {
       <label class="fld"><span>${t('svgPosY')}</span><input type="number" data-p="y" value="${Math.round(L.y)}"></label></div>
       <div class="sv-p"><label class="fld"><span>${t('svgScale')}</span><input type="range" data-p="s" min="5" max="400" value="${Math.round(L.s * 100)}"><b>${Math.round(L.s * 100)}%</b></label>
       <label class="fld"><span>${t('svgRotate')}</span><input type="range" data-p="r" min="-180" max="180" value="${Math.round(L.r)}"><b>${Math.round(L.r)}°</b></label></div>
+      <div class="sv-p"><label class="fld"><span>${t('svgW')}</span><input type="number" data-p="w" value="${Math.round((bbox(L).w || 0) * L.s * (L.sx == null ? 1 : L.sx))}"></label>
+      <label class="fld"><span>${t('svgH')}</span><input type="number" data-p="h" value="${Math.round((bbox(L).h || 0) * L.s * (L.sy == null ? 1 : L.sy))}"></label></div>
+      <div class="sv-p"><label class="fld"><span>${t('svgTint')}</span><input type="color" data-p="tint" value="${/^#[0-9a-f]{6}$/i.test(L.tint || '') ? L.tint : '#52e3bd'}"></label>
+      <label class="fld"><span>${t('svgTintOn')}</span><input type="checkbox" data-p="tintOn" ${L.tintOn ? 'checked' : ''}></label></div>
       <div class="sv-p"><label class="fld"><span>${t('svgOpacity')}</span><input type="range" data-p="op" min="0" max="100" value="${Math.round(L.op * 100)}"><b>${Math.round(L.op * 100)}%</b></label></div>
       <div class="sv-p"><button class="btn sm" id="svgFront">${t('svgFront')}</button><button class="btn sm" id="svgBack">${t('svgBack')}</button>
       <button class="btn sm danger ico" id="svgDel" title="${t('svgDelSel', { n: arr.length })}" aria-label="${t('svgDelSel', { n: arr.length })}">${IC.trash}</button>
@@ -495,7 +598,29 @@ const SvgCanvas = (() => {
       else if (k === 's') { for (const X of arr) { X.s = v / 100; apply(X); } if (b) b.textContent = v + '%'; }
       else if (k === 'r') { for (const X of arr) { X.r = v; apply(X); } if (b) b.textContent = v + '°'; }
       else if (k === 'op') { for (const X of arr) { X.op = v / 100; apply(X); } if (b) b.textContent = v + '%'; }
+      else if (k === 'w') {
+        for (const X of arr) {
+          const bb = bbox(X), base = bb.w * X.s;
+          if (base > 0) { X.sx = Math.max(0.01, Math.min(100, v / base)); apply(X); }
+        }
+      }
+      else if (k === 'h') {
+        for (const X of arr) {
+          const bb = bbox(X), base = bb.h * X.s;
+          if (base > 0) { X.sy = Math.max(0.01, Math.min(100, v / base)); apply(X); }
+        }
+      }
+      else if (k === 'tint') {
+        for (const X of arr) { X.tint = e.target.value; X.tintOn = true; apply(X); }
+        const ck = p.querySelector('[data-p="tintOn"]'); if (ck) ck.checked = true;
+      }
       drawOverlay();
+    };
+    p.onchange = (e) => {
+      if (e.target.dataset && e.target.dataset.p === 'tintOn') {
+        for (const X of arr) { X.tintOn = e.target.checked; apply(X); }
+        drawOverlay();
+      }
     };
     $('#svgFront').onclick = () => move(1); $('#svgBack').onclick = () => move(-1);
     $('#svgDel').onclick = delLayer; $('#svgClear').onclick = clearAll;
@@ -634,5 +759,5 @@ const SvgCanvas = (() => {
       drawOverlay();
     }
   }, true);
-  return { enter, openRel, openFile, state: S, list, mount, apply, prop, drawOverlay };
+  return { enter, openSvg, openRel, openFile, state: S, list, mount, apply, prop, drawOverlay };
 })();

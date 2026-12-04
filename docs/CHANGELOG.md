@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.3.1
+
+A better local AI model, predictable selection modes, independent shape sizing and colour, and SVG code import.
+
+- **AI pick is now “AI subject”.** The old SlimSAM multi-point / negative-point system is gone: no green + / red − markers and no points that cannot be removed. The new model is **Silueta (U²-Net general subject, 320×320, 44 MB, Apache-2.0)**, bundled with the installer and fully offline. Click a subject and it is cut out by connected component; each image runs once, so clicking a second subject is instant. The result goes through the same New / Add / Subtract / Split modes.
+- **Selection modes no longer guess the target.** Add / Subtract / Split only act on the explicitly selected current element; when there is none, the app tells you to pick one instead of silently editing “the topmost thing the selection touched”. The wand refuses selections larger than 92% of the image with a tolerance hint, and hit-testing now uses the polished (gap-repaired) mask, so clicking a visible area selects it.
+- **Saving no longer leaves the page.** After saving the selected elements the Extract page stays open so you can keep picking, editing and saving.
+- **Board vector shapes can be resized independently and recoloured.** Edge midpoint handles resize width / height separately; a floating panel edits width, height, fill, hollow mode, stroke colour and stroke width. Previously shapes only scaled uniformly and the colours were buried in the layer panel.
+- **SVG Canvas: paste code, independent width / height and tint.** “Paste code” opens a full `<svg>` document or a fragment (`<path>` etc.), keeps `<animate>` / `<style>` animations and strips scripts. Each layer can be resized independently and tinted; exports keep the result.
+- Version 1.3.0 → 1.3.1.
+
 ## 1.3.0
 
 A real super-resolution model for small elements, stricter vector export, and editable vector shapes on the Board.

@@ -1,0 +1,30 @@
+PixPeel third-party notices
+===========================
+
+Silueta / U²-Net general subject model
+- Files: renderer/vendor/models/silueta.onnx
+- Source: https://github.com/danielgatis/rembg (silueta weights), based on U²-Net
+  https://github.com/xuebinqin/U-2-Net
+- License: Apache License 2.0
+- Copyright belongs to the original U²-Net / rembg authors.
+
+Real-ESRGAN general x4v3
+- Files: renderer/vendor/models/realesr-general-x4v3.onnx
+- Source: https://github.com/xinntao/Real-ESRGAN
+- License: BSD-3-Clause
+
+ONNX Runtime Web
+- Files: renderer/vendor/ort/*
+- Source: https://github.com/microsoft/onnxruntime
+- License: MIT
+
+ImageTracer.js
+- Files: renderer/vendor/imagetracer.js
+- Source: https://github.com/jankovicsandras/imagetracerjs
+- License: Unlicense (public domain)
+
+Bundled fonts
+- Files: renderer/fonts/*
+- Licenses: SIL Open Font License 1.1; see the OFL-*.txt files next to the fonts.
+
+Full license texts are available at the upstream project links above.

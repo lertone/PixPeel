@@ -85,7 +85,7 @@ function applyTheme() {
   document.documentElement.dataset.theme = m === 'auto' ? (darkMQ.matches ? 'dark' : 'light') : m;
 }
 darkMQ.addEventListener && darkMQ.addEventListener('change', applyTheme);
-function applyAll() { applyLang(); applyTheme(); refreshHint(); if (CFG) aiSetMode(CFG.aiModel); }
+function applyAll() { applyLang(); applyTheme(); refreshHint(); }
 
 /* ───────── 页面切换 ───────── */
 function showView(v) {
@@ -184,7 +184,8 @@ function openImage(el, w, h, name) {
 function setCurTile(tile) {
   const i = SEG.tiles.indexOf(tile); if (i < 0 || i === SEG.cur) return;
   SEG.cur = i; SEG.src = tile.src; SEG.lasso = null; SEG.hov = null;
-  SEG.aiPts = []; SEG.aiLayer = null; SEG.sel.clear();
+  SEG.sel.clear();
+  if (typeof AISubject !== 'undefined') AISubject.reset();
   const sb = $('#segName'); if (sb) sb.textContent = tile.name;
   const ss = $('#segSize'); if (ss) ss.textContent = tile.w + ' × ' + tile.h;
   segList(); segRender(); if (typeof segParams === 'function') segParams();
@@ -256,27 +257,15 @@ function segParams() {
     <div class="row2"><button class="btn sm" id="segRe">${t('redo')}</button><span class="tip" id="segInfo"></span></div>
     <div class="chips"><button class="btn sm" id="segGroup" title="${t('txtGroupTip')}">${t('txtGroup')}</button>${SEG.tiles.length > 1 ? `<button class="btn sm" id="segReAll" title="${t('reAllTip')}">${t('reAll')}</button>` : ''}</div>`;
   } else {
-    const tgt = SEG.layers.find(l => SEG.sel.has(l.id) && (l.tile == null || l.tile === SEG.cur));
-    const tgtLine = SEG.mode === 'new' ? '' : `<div class="tip">${tgt ? t('eTarget', { n: '<b>' + esc(tgt.name) + '</b>' }) : t('eTargetNone')}</div>`;
+    const tgt = segTargetLayer();
+    const tgtLine = SEG.mode === 'new' ? '' : `<div class="tip${tgt ? '' : ' warn'}">${tgt ? t('eTarget', { n: '<b>' + esc(tgt.name) + '</b>' }) : t('eTargetNone')}</div>`;
     p.innerHTML = `<div class="chips">${mode('new', t('modeNew'), t('modeNewTip'))}${mode('add', t('modeAdd'), t('modeAddTip'))}${mode('sub', t('modeSub'), t('modeSubTip'))}${mode('split', t('modeSplit'), t('modeSplitTip'))}</div>
     ${tgtLine}
     ${SEG.tool === 'wand' ? sl('wtol', t('pWand'), 6, 120, 1, SEG.wtol || 32) + '<div class="tip">' + t('tipWand') + '</div>' : ''}
     ${SEG.tool === 'lasso' ? '<div class="tip">' + t('tipLasso') + '</div>' : ''}
-    ${SEG.tool === 'ai' ? '<div class="tip">' + t('tipAi') + '</div>' + aiPtsPanel() + aiPanel() : ''}`;
+    ${SEG.tool === 'ai' ? aiPanel() : ''}`;
   }
   aiBind();
-  const pc = document.querySelector('#aiPtsClear');
-  if (pc) pc.onclick = () => { SEG.aiPts = []; SEG.aiLayer = null; segParams(); segRender(); toast(t('aiPtsCleared')); };
-}
-/** AI 提示点：显式的「选中点 / 排除点」开关 + 数量，不再只靠 Alt */
-function aiPtsPanel() {
-  const n = SEG.aiPts.filter(x => x.neg).length, p = SEG.aiPts.length - n;
-  return `<div class="chips" style="align-items:center">
-    <button class="btn sm${!SEG.aiNeg ? ' on' : ''}" data-ap="pos" title="${t('aiLegend')}">+ ${t('aiPos')}</button>
-    <button class="btn sm${SEG.aiNeg ? ' on' : ''}" data-ap="neg" title="${t('aiLegend')}">− ${t('aiNeg')}</button>
-    <span style="flex:1"></span>
-    <button class="btn sm ghost" id="aiPtsClear">${t('aiClearPts')}</button></div>
-  <div class="tip">${t('aiPts', { p, n })} · ${t('aiLegend')}</div>`;
 }
 /** 批量一致性：用当前这套参数把每张图重新拆一遍（否则逐张点“重新拆分”容易漏图、参数也不一致） */
 async function segResplitAll() {
@@ -284,7 +273,8 @@ async function segResplitAll() {
   segBusy(t('splitting'));
   const keep = SEG.cur;
   for (let i = 0; i < SEG.tiles.length; i++) {
-    SEG.cur = i; SEG.src = SEG.tiles[i].src; SEG.aiPts = []; SEG.aiLayer = null;
+    SEG.cur = i; SEG.src = SEG.tiles[i].src;
+    if (typeof AISubject !== 'undefined') AISubject.reset();
     await segAuto();
     SEG.layers.forEach(L => { if (L.tile === i) L.on = false; });
   }
@@ -808,20 +798,6 @@ function segRender() {
     g.strokeStyle = L.on ? '#52e3bd' : L.color; g.lineWidth = lw; g.setLineDash([8, 6]);
     g.strokeRect(ox + L.bx * sc - 1, oy + L.by * sc - 1, L.bw * sc + 2, L.bh * sc + 2); g.setLineDash([]);
   }
-  /* AI 提示点：绿 + 是选中点，红 − 是反选点 */
-  if (SEG.tool === 'ai' && SEG.aiPts.length) {
-    for (const p of SEG.aiPts) {
-      const px = ox + p.x * sc, py = oy + p.y * sc, rr = Math.max(7, 11 * sc);
-      g.save();
-      g.beginPath(); g.arc(px, py, rr + 2, 0, 7); g.fillStyle = 'rgba(0,0,0,.45)'; g.fill();
-      g.beginPath(); g.arc(px, py, rr, 0, 7);
-      g.fillStyle = p.neg ? 'rgba(255,72,72,.96)' : 'rgba(34,212,160,.96)'; g.fill();
-      g.lineWidth = 2; g.strokeStyle = '#fff'; g.stroke();
-      g.beginPath(); g.moveTo(px - rr * .48, py); g.lineTo(px + rr * .48, py);
-      if (!p.neg) { g.moveTo(px, py - rr * .48); g.lineTo(px, py + rr * .48); }
-      g.lineWidth = 2.2; g.strokeStyle = '#fff'; g.lineCap = 'round'; g.stroke(); g.restore();
-    }
-  }
   if (SEG.lasso && SEG.lasso.length > 1) {
     g.strokeStyle = '#fff'; g.lineWidth = lw; g.setLineDash([6, 5]); g.beginPath();
     SEG.lasso.forEach((p, i) => i ? g.lineTo(ox + p[0] * sc, oy + p[1] * sc) : g.moveTo(ox + p[0] * sc, oy + p[1] * sc)); g.stroke(); g.setLineDash([]);
@@ -832,7 +808,10 @@ function segAt(x, y) {
   for (const L of SEG.layers) {
     if (L.tile !== SEG.cur) continue;
     if (x < L.bx || y < L.by || x >= L.bx + L.bw || y >= L.by + L.bh) continue;
-    if (L.m[(Math.floor(y) - L.by) * L.bw + Math.floor(x) - L.bx] && (!best || L.area < best.area)) best = L;
+    /* 用补过缺口 / 填过洞的蒙版做命中判断：用户看到和导出的形状就是这张，
+       拿原始蒙版判断会导致点在补出来的区域上选不中（“点选不准”的常见原因）。 */
+    const m = segPolishMask(L);
+    if (m[(Math.floor(y) - L.by) * L.bw + Math.floor(x) - L.bx] && (!best || L.area < best.area)) best = L;
   }
   return best;
 }
@@ -894,7 +873,8 @@ async function doSave() {
   const files = [];
   for (const o of out) files.push({ name: out.length === 1 ? base : o.name, data: await toBytes(o.cv) });
   const r = await api.saveElements({ files, group: t('grpCap', { s: new Date().toLocaleString('sv').replace(/[: ]/g, '-') }) });
-  if (r && r.ok) { toast(t('savedN', { n: r.count })); renderEmpty(); if ($('#v-lib').classList.contains('on')) renderLib(); }
+  /* 保存后留在当前页面，用户可以继续挑 / 继续改；不要再把画布清空跳回空状态 */
+  if (r && r.ok) { toast(t('savedN', { n: r.count })); if ($('#v-lib').classList.contains('on')) renderLib(); }
   else toast(t('saveFail'));
 }
 async function doCopy() {
@@ -993,9 +973,8 @@ function segBindD() {
   const host = $('#v-edit');
   host.onclick = (e) => {
     const st = e.target.closest('[data-st]');
-    if (st) { SEG.tool = st.dataset.st; SEG.lasso = null; SEG.aiPts = []; SEG.aiLayer = null; $('#segTools').querySelectorAll('[data-st]').forEach(b => b.classList.toggle('on', b === st)); segParams(); segRender(); return; }
+    if (st) { SEG.tool = st.dataset.st; SEG.lasso = null; $('#segTools').querySelectorAll('[data-st]').forEach(b => b.classList.toggle('on', b === st)); segParams(); segRender(); return; }
     const sm = e.target.closest('[data-sm]'); if (sm) { SEG.mode = sm.dataset.sm; segParams(); return; }
-    const ap = e.target.closest('[data-ap]'); if (ap) { SEG.aiNeg = ap.dataset.ap === 'neg'; segParams(); return; }
     /* 按钮里放了 SVG 图标时，点到的可能是 <path>，要往上找带 id 的 button */
     const id = (e.target.closest('button[id]') || e.target).id;
     if (id === 'segHide') { api.hideWindow(); return; }
@@ -1082,10 +1061,15 @@ function segBindD() {
       } else { SEG.sel.clear(); segList(); segRender(); segParams(); }
       return;
     }
-    if (SEG.tool === 'wand') { segApply(segWand(x, y, SEG.wtol || 32)); segList(); segRender(); return; }
+    if (SEG.tool === 'wand') {
+      const m = segWand(x, y, SEG.wtol || 32);
+      let area = 0; for (let i = 0; i < m.length; i++) area += m[i];
+      /* 容差太大时魔棒会把整张图圈进去，建出一个“整图元素”，看起来像没生效 / 作用错乱 */
+      if (area > SEG.src.w * SEG.src.h * 0.92) { toast(t('eWandTooBig')); return; }
+      segApply(m); segList(); segRender(); return;
+    }
     if (SEG.tool === 'ai') {
-      const neg = e.altKey ? !SEG.aiNeg : SEG.aiNeg;
-      await segAIClick(x, y, neg); segParams(); segList(); return;
+      await AISubject.pickAt(x, y); segParams(); segList(); return;
     }
     if (SEG.tool === 'lasso') { cv.setPointerCapture(e.pointerId); SEG.lasso = [[x, y]]; }
   };

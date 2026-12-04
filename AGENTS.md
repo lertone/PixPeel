@@ -101,12 +101,20 @@ docs/            CHANGELOG（中英）、PRIVACY、LINK-PROTOCOL、RELEASING
 
 补缝宽度和「把两个挨得很近的元素连成一个」在几何上是同一件事，无法两全——所以宽度做成可调，让用户取舍。
 
-### AI 点选（SlimSAM）
+### AI 抠主体（Silueta，v1.3.1 起）
 
-`renderer/engine.js` 里用一个 Web Worker 跑 transformers.js，模型从 HuggingFace 下载，国内自动走 hf-mirror 镜像。
-两种权重：量化版 `q8`（默认，15–40MB）和浮点版 `fp32`（40–100MB）。**浮点版在内存不够的机器上会加载失败**——已经加了自动降级（`aiFallbackToQ8()`：失败就换回量化版重试一次，只降一次）。模型状态记在 localStorage 的 `pp_ai_q8` / `pp_ai_fp32`。
+v1.3.1 把原来的 SlimSAM「AI 点选」整个换掉了：不再有选中点 / 排除点，也不再有 `SEG.aiPts` / `SEG.aiLayer`。
+模型是随安装包内置的 **Silueta（U²-Net 通用主体，320×320，44MB，Apache-2.0）**，放在
+`renderer/vendor/models/silueta.onnx`，主进程 `asset:read` 白名单里叫 `ai/model.onnx`。
 
-v1.2.0 起支持**多点 + 反选点**：`SEG.aiPts` 存 `{x,y,neg}`，普通点击是正点、Alt+点击是反点；worker 用 `input_points:[[m.pts]]` + `input_labels:[[m.labels]]`（只有存在反点时才带 labels，保持原单点调用不变）。同一次会话里后续点击会 `segReplaceLayer()` 替换同一层，不会越点越多层；新正点落在当前层 bbox 外会自动开一轮新提示点。点位置用画布上的绿 + / 红 − 标出，切工具 / 切图块 / 清空提示点都会重置 `SEG.aiPts`、`SEG.aiLayer`。
+- `renderer/ai.js` 用 ONNX Runtime Web 的 **WASM** 后端跑（实测 WebGPU 会在 `DequantizeLinear` 上报错，
+  别改回去）。必须配 `ort-wasm-simd-threaded.jsep.wasm`，配普通 wasm 会报 `d is not a function`。
+- 整图只跑一次，结果按图块缓存在 `AISubject.state.cache`；点画面里的主体只取包含该点的连通块，
+  之后点同一张图的其它主体是毫秒级。
+- 连通块交给 `segApply()`，所以「新建元素 / 加到当前 / 从当前减去 / 拆出一块」对 AI 同样有效。
+- 换图 / 切图块 / `segReset()` 必须 `AISubject.reset()`，否则会用上一张图的蒙版。
+- 想换更大的模型时，先看 LICENSE 和安装包体积；BiRefNet-lite 质量更好但 94–114MB、CPU 慢一个数量级，
+  IS-Net int8 在 ORT Web 里 1024×1024 实测约 9 秒，所以默认没有选它们。
 
 ### 抠图增强（v1.2.0）
 
@@ -118,9 +126,12 @@ v1.2.0 起支持**多点 + 反选点**：`SEG.aiPts` 存 `{x,y,neg}`，普通点
 
 v1.2.1 修正（这些都是用户实测报过的）：
 
-- `segTargets()` **只认当前 tile 的选中层**。`setCurTile()` 必须清 `SEG.sel`，否则切图后还用上一张图的 bbox 配新图的 `SEG.src`，加减拆会跑到错误位置。没有显式选中时，加 / 减 / 拆作用在圈到的那个元素（最上面一层），不再要求先勾选。
+- v1.3.1 起 `segTargets()` **只认显式选中的当前层，不再自动猜「圈到的最上面一层」**。自动猜是「作用错乱」的根源：
+  魔棒/套索圈到多层交界处时，很难判断用户想改谁。没有当前层时 `segApply()` 直接提示 `eNeedTarget`，不执行。
 - 加 / 减结果 `nl.on=true`，否则用户点元素时它已经被 toggle 成 off，改完看不见；没有像素变化时提示 `eNoChange`，不要静默重建一层。
-- 参数区显示「当前元素：xxx」，否则「加到当前」的“当前”完全不可见。
+- 参数区显示「当前元素：xxx」，否则「加到当前」的“当前”完全不可见；没有选中时显示红色提示。
+- `segAt()` 用 `segPolishMask(L)` 命中，不是原始 `L.m`；否则点在补缝 / 填洞后的可见区域上会选不中。
+- 魔棒选区超过整图 92% 时提示 `eWandTooBig` 并放弃，避免容差过大建出一个整图元素。
 
 ### SVG 矢量化（v1.2.1）
 
@@ -134,7 +145,7 @@ v1.2.1 修正（这些都是用户实测报过的）：
 ### 高清修复模型（v1.3.0）
 
 - `renderer/sr.js` + `renderer/vendor/ort/*` + `renderer/vendor/models/realesr-general-x4v3.onnx`。模型输入 `image` `[1,3,128,128]` RGB 0–1，输出 `upscaled_image` `[1,3,512,512]`，固定 4x；128 输入是模型内部固定 shape，改成 256 会 shape 推断失败。
-- 主进程 `asset:read` 只放行 `sr/model.onnx` 和 `sr/ort-wasm-simd-threaded.wasm`；`package.json` 的 `asarUnpack` 必须包含 `renderer/vendor/ort/**` 和 `renderer/vendor/models/**`，否则打包后读不到。
+- 主进程 `asset:read` 放行 `sr/model.onnx`、`ai/model.onnx`、`sr/ort-wasm-simd-threaded.wasm` 和 `sr/ort-wasm-simd-threaded.jsep.wasm`；`package.json` 的 `asarUnpack` 必须包含 `renderer/vendor/ort/**` 和 `renderer/vendor/models/**`，否则打包后读不到。
 - `srEnsure()` 先建 WebGPU session（约 1.4s），失败才设 `ort.env.wasm.wasmBinary` 再建 WASM session。**不要在 WebGPU 之前设 wasmBinary**，会报 `d is not a function`。运行 `SR.ep` 可判断当前后端。
 - `srUpscale` 按 128 切块、每块保留 16px 上下文、只取中间 96×4 的区域拼接，块间无接缝；透明元素单独把 alpha 用 Lanczos 放大，硬边贴纸再做 smoothstep 收边。RGB 用 8 邻域向外生长填透明区，避免模型把边缘带黑。
 - 手动高清（素材库 ✦ 按钮 / `hdFile`）走模型；保存时自动高清 `buildOut` 里的 `hdCanvas(..., false)` 仍走经典 `hdEnhance`，否则批量保存太慢。设置项 `CFG.srModel` 默认 true，可在设置 → 素材处理关掉。
@@ -191,6 +202,8 @@ v1.2.1 修正（这些都是用户实测报过的）：
 - 多选 / 成组：`draw()` 里算 `B.groupBox`（屏幕坐标的整组选框 + 四角 + 旋转柄），`hitHandle()` 返回 `gscale/grot`，`down/move` 对整组做绕中心缩放 / 旋转；底部角度 / 大小滑杆也按“整组”处理（角度加增量、大小按比例并绕中心移动位置）。改这块时注意 `snapB()` 的 key 已经包含 s/r/位置。
 - 素材库 / SVG 库默认不显示 `.libCk`，`.libMultiOn` 才显示；`gridSelectInit()` 的「多选」按钮切换 `multiOn`，非多选模式下空白拖动不生效、点卡片仍然复制 / 打开。
 - **基础矢量形状（v1.3.0）**：图层 `kind:'shape'`，`shape` 为 `rect/round/ellipse/line/arrow/triangle/star`，参数是 `w/h/fill('none' 为空心)/lineColor/lineW/radius/points`。`drawShape()` 用 Canvas 路径按图层参数绘制，导出时按目标分辨率重画，所以不是位图；`inkRect()` 对 shape 直接用 `w/h`。`snapB()`、`layerSnapshot()`、`openArchive()` 都必须带上这些字段，否则缩放 / 旋转 / 存档会丢。形状没有图片描边控件，描边统一用 `lineW`。
+- **形状独立宽高（v1.3.1）**：选中单个形状时，`hitHandle()` 在四边中点返回 `rn/re/rs/rw`，`B.mode.k='resize'` 用 `p0`（按下时的指针位置）算 local 位移，改 `l.w/l.h` 并让对边保持不动。`draw()` 在四边中点画小圆手柄；`#bdShapePanel` 是左侧浮层，W/H 显示的是 `l.w*l.s` 实际像素，改完写回 `l.w`，不要直接改 `l.s`。别把 resize 判断写成 `hd.startsWith('r')`，会把 `rot` 也吃进去。
+- **SVG 代码导入（v1.3.1）**：`svgFromCode()` 接受完整 `<svg>`、HTML 里的 `<svg>` 或裸片段；片段自动包一层 512×512 的 svg。`svgSanitize()` 保留 `<animate>` / `<style>`，删脚本和事件属性。SVG 画布每层多了 `sx/sy`（独立宽高）和 `tint/tintOn`（整体着色）；`apply()` 的 transform 必须用 `scale(s*sx, s*sy)`，`corners()` 也要乘 `sx/sy`。`svgPaint()` 只改 `path/rect/circle/...` 等图形，`fill="none"` 和 `url(#渐变)` 不动，原始属性存在节点的 `__origFill/__origStroke` 上，关闭着色时还原。
 
 ### 素材库 / SVG 库的框选
 

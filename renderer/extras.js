@@ -104,14 +104,14 @@
 const KEYSHEET = {
   zh: [
     ['全局', [['{hk1}', '框选提取'], ['{hk2}', '点选提取（不变暗）']]],
-    ['拆元素页', [['Ctrl + Z', '撤回'], ['Ctrl + Shift + Z / Ctrl + Y', '重做'], ['Enter', '保存勾选的元素'], ['Delete', '删除勾选的元素'], ['Ctrl + A', '全选'], ['V / W / L / A', '点选 / 魔棒 / 套索 / AI 点选'],
+    ['拆元素页', [['Ctrl + Z', '撤回'], ['Ctrl + Shift + Z / Ctrl + Y', '重做'], ['Enter', '保存勾选的元素'], ['Delete', '删除勾选的元素'], ['Ctrl + A', '全选'], ['V / W / L / A', '点选 / 魔棒 / 套索 / AI 抠主体'],
       ['滚轮', '以鼠标为中心缩放'], ['空格 + 拖动（或鼠标中键）', '平移画面'], ['+ / −', '放大 / 缩小'], ['0', '适应窗口'], ['1', '100%'], ['Esc', '收起窗口']]],
     ['画板', [['Ctrl + Z', '撤回'], ['Ctrl + Shift + Z / Ctrl + Y', '重做'], ['Ctrl + D', '复制选中的素材'], ['Delete', '删除选中的素材'], ['方向键（Shift 加速）', '微调位置'], ['[ / ]', '下移 / 上移一层'],
       ['拖四角 / 拖圆点', '缩放 / 旋转（旋转时按住 Shift 每次 15°）'], ['滚轮 / + / −', '缩放视图'], ['空格 + 拖动（或空白处拖动）', '平移画布'], ['0 / 1', '适应窗口 / 100%'], ['Esc', '取消选中']]]
   ],
   en: [
     ['Global', [['{hk1}', 'Capture mode'], ['{hk2}', 'Click-to-extract (no dimming)']]],
-    ['Extract page', [['Ctrl + Z', 'Undo'], ['Ctrl + Shift + Z / Ctrl + Y', 'Redo'], ['Enter', 'Save ticked elements'], ['Delete', 'Delete ticked elements'], ['Ctrl + A', 'Select all'], ['V / W / L / A', 'Pick / Wand / Lasso / AI pick'],
+    ['Extract page', [['Ctrl + Z', 'Undo'], ['Ctrl + Shift + Z / Ctrl + Y', 'Redo'], ['Enter', 'Save ticked elements'], ['Delete', 'Delete ticked elements'], ['Ctrl + A', 'Select all'], ['V / W / L / A', 'Pick / Wand / Lasso / AI subject'],
       ['Wheel', 'Zoom at the cursor'], ['Space + drag (or middle button)', 'Pan'], ['+ / −', 'Zoom in / out'], ['0', 'Fit to window'], ['1', '100%'], ['Esc', 'Hide window']]],
     ['Board', [['Ctrl + Z', 'Undo'], ['Ctrl + Shift + Z / Ctrl + Y', 'Redo'], ['Ctrl + D', 'Duplicate selected'], ['Delete', 'Delete selected'], ['Arrow keys (Shift = faster)', 'Nudge'], ['[ / ]', 'Send backward / Bring forward'],
       ['Drag corner / dot', 'Scale / Rotate (hold Shift to snap 15°)'], ['Wheel / + / −', 'Zoom view'], ['Space + drag (or drag empty space)', 'Pan canvas'], ['0 / 1', 'Fit / 100%'], ['Esc', 'Deselect']]]
@@ -346,8 +346,7 @@ async function hdDecorate() {
         <select id="sGap"><option value="0">${t('sGapOff')}</option><option value="2">2 px</option><option value="3">3 px</option><option value="4">4 px</option><option value="5">5 px</option><option value="6">6 px</option></select></div>
       <div class="item"><div><div class="t">${t('sSoft')}</div><div class="d">${t('sSoftD')}</div></div>
         <div class="row2"><input type="range" id="sSoft" min="0" max="6" step="1" style="width:120px"><b id="sSoftN"></b></div></div>
-      <div class="item"><div><div class="t">${t('aiModel')}</div><div class="d">${t('aiModelDesc')}</div></div>
-        <select id="sAiModel"><option value="q8">${t('aiModelQ')} · ${t('aiModelQDesc')}</option><option value="fp32">${t('aiModelF')} · ${t('aiModelFDesc')}</option></select></div>
+      <div class="item"><div><div class="t">${t('aiModel')}</div><div class="d">${t('aiModelNewDesc')}</div></div><b class="dim">Silueta · 44 MB</b></div>
       <div class="item"><div><div class="t">${t('sKeys')}</div><div class="d">${t('sKeysD')}</div></div><button class="btn" id="sKeys">${t('viewBtn')}</button></div>`;
     sets[Math.min(1, sets.length - 1)].after(box);
     $('#sHD').onchange = async (e) => { const r = await api.setSettings({ autoHD: e.target.checked }); if (r && r.settings) CFG = r.settings; else CFG.autoHD = e.target.checked; };
@@ -391,11 +390,6 @@ async function hdDecorate() {
         SEG.layers.forEach(L => { L._cuts = null; });
         segList(); segRender();
       };
-    }
-    const sm = $('#sAiModel');
-    if (sm) {
-      sm.value = (CFG && CFG.aiModel) || 'q8';
-      sm.onchange = async (e) => { const v = e.target.value; aiSetMode(v); const r = await api.setSettings({ aiModel: v }); if (r && r.settings) CFG = r.settings; };
     }
     $('#sKeys').onclick = showKeys;
   };

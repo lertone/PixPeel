@@ -161,6 +161,14 @@ const Board = (() => {
             <select id="bdTxtAlign" data-tp="align"><option value="left">${t('bdTxtLeft')}</option><option value="center">${t('bdTxtCenter')}</option><option value="right">${t('bdTxtRight')}</option></select>
             <button class="btn sm ghost" id="bdTxtReset" title="${t('bdTxtResetTip')}">${t('bdTxtReset')}</button></div>
         </div>
+        <div class="bd-tx bd-shape" id="bdShapePanel">
+          <div class="bd-txh"><b>${t('bdShapes')}</b><span class="sp"></span><span class="bd-tip2">${t('bdShapeSizeTip')}</span></div>
+          <div class="bd-trow"><span>${t('bdShapeW')}</span><input id="bdSW" type="number" min="2" max="20000" step="1"><span>${t('bdShapeH')}</span><input id="bdSH" type="number" min="2" max="20000" step="1"><span>px</span></div>
+          <div class="bd-trow"><span>${t('bdShapeFill')}</span><input id="bdSFill2" type="color"><label style="display:flex;align-items:center;gap:4px"><input id="bdSNoFill2" type="checkbox">${t('bdShapeHollow')}</label></div>
+          <div class="bd-trow"><span>${t('bdShapeLine')}</span><input id="bdSLine2" type="color"><input id="bdSLineW2" class="bd-rg" type="range" min="0" max="40" step="0.5"><b id="bdSLineW2N">0</b></div>
+          <div class="bd-trow" id="bdSRadiusRow"><span>${t('bdShapeRadius')}</span><input id="bdSRadius2" class="bd-rg" type="range" min="0" max="200" step="1"></div>
+          <div class="bd-trow" id="bdSPointsRow"><span>${t('bdShapePoints')}</span><input id="bdSPoints2" class="bd-rg" type="range" min="3" max="20" step="1"></div>
+        </div>
       </div>
       <div class="bd-bar bd-bot">
         <div class="bd-g"><button class="btn sm" id="bdUndo" title="${t('undo')} (Ctrl+Z)">↶</button><button class="btn sm" id="bdRedo" title="${t('redoH')} (Ctrl+Shift+Z)">↷</button>
@@ -213,6 +221,7 @@ const Board = (() => {
     $('#bdArch').onclick = () => archives(true);
     $('#bdTxtAdd').onclick = () => addText();
     bindTextPanel();
+    bindShapePanel();
     $('#bdFontLib').onclick = () => fontLib(true);
     $('#bdImp').onclick = () => $('#bdFile').click();
     $('#bdFile').onchange = async (e) => { for (const f of [...e.target.files]) await addFile(f, null); e.target.value = ''; };
@@ -444,6 +453,7 @@ const Board = (() => {
     set('bdTxtCol', /^#[0-9a-f]{6}$/i.test(l.color || '') ? l.color : '#111111');
     set('bdTxtAlign', l.align || 'left');
     p.querySelectorAll('[data-tf]').forEach(b => b.classList.toggle('on', b.dataset.tf === 'b' ? (l.weight || 400) >= 600 : !!l.italic));
+    syncShapePanel();
   }
   function bindTextPanel() {
     const p = $('#bdTxtPanel'); if (!p) return;
@@ -581,6 +591,7 @@ const Board = (() => {
       dc.title = lbl + ' (Del)'; dc.setAttribute('aria-label', lbl);
     }
     syncText();
+    syncShapePanel();
     renderLayers();
   }
 
@@ -659,6 +670,54 @@ const Board = (() => {
     };
     const gb = p.querySelector('#bdLGroup'); if (gb) gb.onclick = groupSel;
     const ub = p.querySelector('#bdLUngroup'); if (ub) ub.onclick = ungroupSel;
+  }
+  /* ───────── 形状属性浮层：宽度 / 高度 / 填充 / 描边直接改 ───────── */
+  function shapeSel() {
+    const a = sels().filter(x => x.kind === 'shape' && !x.lock);
+    return a.length === 1 ? a[0] : null;
+  }
+  function syncShapePanel() {
+    const p = $('#bdShapePanel'); if (!p) return;
+    const l = shapeSel();
+    const show = !!l && !($('#bdTxtPanel') && $('#bdTxtPanel').classList.contains('on'));
+    p.classList.toggle('on', show);
+    if (!l) return;
+    const set = (id, v) => { const e = $('#' + id); if (e && document.activeElement !== e) e.value = v; };
+    set('bdSW', Math.round(l.w * l.s));
+    set('bdSH', Math.round(l.h * l.s));
+    set('bdSLineW2', +l.lineW || 0);
+    const n = $('#bdSLineW2N'); if (n) n.textContent = (+l.lineW || 0);
+    const fill = /^#[0-9a-f]{6}$/i.test(l.fill || '') ? l.fill : '#52e3bd';
+    set('bdSFill2', fill);
+    const nf = $('#bdSNoFill2'); if (nf) nf.checked = l.fill === 'none';
+    set('bdSLine2', /^#[0-9a-f]{6}$/i.test(l.lineColor || '') ? l.lineColor : '#0e5a48');
+    const rr = $('#bdSRadiusRow'); if (rr) rr.style.display = l.shape === 'round' ? '' : 'none';
+    const pr = $('#bdSPointsRow'); if (pr) pr.style.display = l.shape === 'star' ? '' : 'none';
+    set('bdSRadius2', +l.radius || 0);
+    set('bdSPoints2', +l.points || 5);
+  }
+  function bindShapePanel() {
+    const bind = (id, fn, ev) => {
+      const e = $('#' + id); if (!e) return;
+      e[ev || 'oninput'] = () => {
+        const l = shapeSel(); if (!l) return;
+        act(() => { fn(l, e); draw(); }, 'shape:' + id);
+        if (id === 'bdSLineW2') { const b = $('#bdSLineW2N'); if (b) b.textContent = e.value; }
+      };
+    };
+    bind('bdSW', (l, e) => { const v = clamp(+e.value || 0, 2, 20000); l.w = v / (l.s || 1); });
+    bind('bdSH', (l, e) => { const v = clamp(+e.value || 0, 2, 20000); l.h = v / (l.s || 1); });
+    bind('bdSFill2', (l, e) => { l.fill = e.value; });
+    bind('bdSLine2', (l, e) => { l.lineColor = e.value; });
+    bind('bdSLineW2', (l, e) => { l.lineW = clamp(+e.value || 0, 0, 40); });
+    bind('bdSRadius2', (l, e) => { l.radius = clamp(+e.value || 0, 0, 200); });
+    bind('bdSPoints2', (l, e) => { l.points = clamp(Math.round(+e.value || 5), 3, 20); });
+    const nf = $('#bdSNoFill2');
+    if (nf) nf.onchange = () => {
+      const l = shapeSel(); if (!l) return;
+      act(() => { l.fill = nf.checked ? 'none' : '#52e3bd'; draw(); }, 'shape:nofill');
+      syncShapePanel();
+    };
   }
   function renameLayer(L) {
     if (!L) return;
@@ -979,6 +1038,14 @@ const Board = (() => {
       if (list.length === 1 && !l.lock) {
         g.beginPath(); g.moveTo(top[0], top[1]); g.lineTo(rot[0], rot[1]); g.stroke();
         g.fillStyle = '#fff'; for (const p of cs) { g.beginPath(); g.rect(p[0] - 5, p[1] - 5, 10, 10); g.fill(); g.stroke(); }
+        /* 形状的四边中点：单独调宽 / 高的手柄 */
+        if (l.kind === 'shape') {
+          const ep = edgePoints(l);
+          for (const k of ['n', 'e', 's', 'w']) {
+            const p = ep[k];
+            g.beginPath(); g.arc(p[0], p[1], 4.5, 0, 7); g.fill(); g.stroke();
+          }
+        }
         g.beginPath(); g.arc(rot[0], rot[1], 6, 0, 7); g.fill(); g.stroke();
         /* 选框右上角 ↑ 置顶、右下角 ↓ 置底；只有单选时出现 */
         B.topBtn = drawOrderBtn(g, cs[1], 1, l.id, mint, w, h);
@@ -1113,6 +1180,15 @@ const Board = (() => {
     if (!l) return;
     act(() => { const i = B.layers.indexOf(l); if (i > 0) { B.layers.splice(i, 1); B.layers.unshift(l); } draw(); });
   }
+  function edgePoints(l) {
+    const { cs } = corners(l);
+    return {
+      n: [(cs[0][0] + cs[1][0]) / 2, (cs[0][1] + cs[1][1]) / 2],
+      e: [(cs[1][0] + cs[2][0]) / 2, (cs[1][1] + cs[2][1]) / 2],
+      s: [(cs[2][0] + cs[3][0]) / 2, (cs[2][1] + cs[3][1]) / 2],
+      w: [(cs[3][0] + cs[0][0]) / 2, (cs[3][1] + cs[0][1]) / 2]
+    };
+  }
   function hitHandle(sx, sy) {
     const arr = sels().filter(l => !l.lock);
     if (arr.length > 1 && B.groupBox) {
@@ -1124,6 +1200,11 @@ const Board = (() => {
     const l = sel(); if (!l || l.lock) return null; const { cs, rot } = corners(l);
     if (Math.hypot(sx - rot[0], sy - rot[1]) <= 9) return 'rot';
     for (let i = 0; i < 4; i++) if (Math.abs(sx - cs[i][0]) <= 8 && Math.abs(sy - cs[i][1]) <= 8) return 'scale';
+    /* 矢量形状：四边中点的小手柄，可以单独改宽 / 高 */
+    if (l.kind === 'shape') {
+      const ep = edgePoints(l);
+      for (const k of ['n', 'e', 's', 'w']) if (Math.hypot(sx - ep[k][0], sy - ep[k][1]) <= 8) return 'r' + k;
+    }
     return null;
   }
   const pos = (e) => { const r = $('#bdCv').getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
@@ -1157,6 +1238,12 @@ const Board = (() => {
     }
     if (hd && l) {
       if (l.lock) return;
+      if (hd === 'rn' || hd === 're' || hd === 'rs' || hd === 'rw') {
+        const axis = hd === 're' || hd === 'rw' ? 'x' : 'y';
+        const sign = hd === 're' || hd === 'rs' ? 1 : -1;
+        B.mode = { k: 'resize', l, axis, sign, w0: l.w, h0: l.h, x0: l.x, y0: l.y, s: l.s, p0: toDoc(sx, sy), b: b0 };
+        return;
+      }
       const cx = B.px + l.x * B.zoom, cy = B.py + l.y * B.zoom;
       B.mode = hd === 'rot' ? { k: 'rot', a0: Math.atan2(sy - cy, sx - cx), r0: l.r, cx, cy, b: b0 } : { k: 'scale', d0: Math.hypot(sx - cx, sy - cy) || 1, s0: l.s, cx, cy, b: b0 };
       return;
@@ -1193,7 +1280,11 @@ const Board = (() => {
       const overTop = tb && sx >= tb.x && sx <= tb.x + tb.w && sy >= tb.y && sy <= tb.y + tb.h;
       const overBot = bb && sx >= bb.x && sx <= bb.x + bb.w && sy >= bb.y && sy <= bb.y + bb.h;
       const hd = hitHandle(sx, sy);
-      cv.style.cursor = B.space ? 'grab' : (overTop || overBot) ? 'pointer' : hd === 'grot' ? 'grab' : (hd === 'gscale' || hd === 'scale') ? 'nwse-resize' : (hitLayer(toDoc(sx, sy), false) ? 'move' : 'default'); return;
+      cv.style.cursor = B.space ? 'grab' : (overTop || overBot) ? 'pointer' : hd === 'grot' ? 'grab'
+        : (hd === 'gscale' || hd === 'scale') ? 'nwse-resize'
+        : (hd === 'rn' || hd === 'rs') ? 'ns-resize'
+        : (hd === 're' || hd === 'rw') ? 'ew-resize'
+        : (hitLayer(toDoc(sx, sy), false) ? 'move' : 'default'); return;
     }
     if (m.k === 'pan') { B.px = m.px + sx - m.sx; B.py = m.py + sy - m.sy; draw(); }
     else if (m.k === 'marquee') { m.cx = sx; m.cy = sy; draw(); }
@@ -1219,6 +1310,19 @@ const Board = (() => {
       for (const b of m.base) { b.l.x = b.x + sn.dx; b.l.y = b.y + sn.dy; }
       B.guide = { v: sn.vs, h: sn.hs };
       draw();
+    }
+    else if (m.k === 'resize') {
+      const p = toDoc(sx, sy), l = m.l;
+      const cos = Math.cos(l.r), sin = Math.sin(l.r);
+      const dx = p[0] - m.p0[0], dy = p[1] - m.p0[1];
+      const lx = dx * cos + dy * sin, ly = -dx * sin + dy * cos;
+      const delta = m.axis === 'x' ? m.sign * lx : m.sign * ly;
+      const base = m.axis === 'x' ? m.w0 : m.h0;
+      const next = clamp(base + delta / (m.s || 1), 2, 20000);
+      const shift = m.sign * (next - base) / 2 * (m.s || 1);
+      if (m.axis === 'x') { l.w = next; l.x = m.x0 + cos * shift; l.y = m.y0 + sin * shift; }
+      else { l.h = next; l.x = m.x0 - sin * shift; l.y = m.y0 + cos * shift; }
+      draw(); tools();
     }
     else if (m.k === 'scale') { const s = clamp(m.s0 * Math.hypot(sx - m.cx, sy - m.cy) / m.d0, 0.02, 50); for (const X of sels().filter(x => !x.lock)) X.s = s; draw(); tools(); }
     else if (m.k === 'rot') {
