@@ -48,7 +48,7 @@
     '拖进来 / Ctrl+V': 'Drop in / Ctrl+V',
     '拆开': 'Split',
     '自动识别背景色和连通区域，边缘带抗锯齿。没拆对的，用点选、魔棒或 AI 抠主体补一刀。': 'Detects the background and connected regions, with anti-aliased edges. Missed something? Pick, wand or AI subject.',
-    '自动拆成 9 个': 'Auto-split into 9',
+    '自动拆出元素': 'Auto-split elements',
     '收好，再拼': 'Save, then compose',
     '选中元素存进元素库，随时下载透明 PNG；也可以在画板里加文字、形状，拼成新的海报。': 'Save elements to the library, download transparent PNGs any time, or add text and shapes on the board to make a new poster.',
     '→ 元素库': '→ Library',
