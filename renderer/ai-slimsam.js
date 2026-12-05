@@ -5,12 +5,16 @@
  * 这里只做“单点正样本”：点一下画面，返回包含该点的蒙版；不维护加减点标记。
  */
 const SlimSAM = (() => {
-  const S = { worker: null, url: '', ready: false, loading: null, embedded: '', mode: 'q8', failedMsg: '' };
+  const S = { worker: null, url: '', ready: false, loading: null, embedded: '', mode: 'q8', failedMsg: '', busy: false, gen: 0, pending: new Set() };
 
   function kill() {
+    /* 终止 worker 时，所有等回复的 Promise 都要 reject，否则调用方会永远停在「正在找主体」 */
+    for (const rej of [...S.pending]) { try { rej(new Error('cancelled')); } catch (e) { } }
+    S.pending.clear();
+    S.gen++;
     if (S.worker) { try { S.worker.terminate(); } catch (e) { } }
     if (S.url) { try { URL.revokeObjectURL(S.url); } catch (e) { } }
-    S.worker = null; S.url = ''; S.ready = false; S.loading = null; S.embedded = '';
+    S.worker = null; S.url = ''; S.ready = false; S.loading = null; S.embedded = ''; S.busy = false;
   }
   function setMode(m) {
     const n = m === 'fp32' ? 'fp32' : 'q8';
@@ -68,20 +72,36 @@ self.onmessage=async e=>{const m=e.data;try{
     const url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
     const w = new Worker(url);
     S.worker = w; S.url = url;
+    w.onerror = (e) => { S.failedMsg = String((e && e.message) || 'worker error'); kill(); };
+    w.onmessageerror = () => { S.failedMsg = 'worker message error'; kill(); };
     return w;
   }
 
-  function call(msg, want, transfer) {
+  function call(msg, want, transfer, timeoutMs) {
     const w = worker();
     return new Promise((res, rej) => {
+      let timer = 0;
+      const done = (fn, val) => {
+        clearTimeout(timer);
+        S.pending.delete(off);
+        w.removeEventListener('message', h);
+        fn(val);
+      };
+      const off = (e) => done(rej, e);
       const h = (e) => {
         const d = e.data;
         if (d.t === 'st') { segBusy(d.msg); return; }
         if (d.t === 'prog') { const mb = (x) => (x / 1048576).toFixed(1); segBusy(t('aiDl', { l: mb(d.l), t: mb(d.tt) })); return; }
-        if (d.t === 'err') { w.removeEventListener('message', h); rej(new Error(d.msg)); return; }
-        if (d.t === want) { w.removeEventListener('message', h); res(d); }
+        if (d.t === 'err') { done(rej, new Error(d.msg)); return; }
+        if (d.t === want) { done(res, d); }
       };
+      S.pending.add(off);
       w.addEventListener('message', h);
+      /* 下载模型可以慢一点；embed / click 超过 2 分钟基本是 worker 卡死或爆内存，直接失败重来 */
+      timer = setTimeout(() => {
+        done(rej, new Error('AI timeout'));
+        kill();
+      }, timeoutMs || 120000);
       w.postMessage(msg, transfer || []);
     });
   }
@@ -89,7 +109,7 @@ self.onmessage=async e=>{const m=e.data;try{
   async function ensure() {
     if (S.ready) return;
     if (S.loading) return S.loading;
-    S.loading = call({ t: 'init' }, 'ready')
+    S.loading = call({ t: 'init' }, 'ready', null, 300000)
       .then(() => { S.ready = true; })
       .catch((e) => { S.worker && kill(); S.failedMsg = String(e && e.message || e); throw e; })
       .finally(() => { S.loading = null; });
@@ -97,18 +117,32 @@ self.onmessage=async e=>{const m=e.data;try{
   }
 
   async function pickAt(tile, x, y) {
-    await ensure();
-    const key = tile.id + ':' + tile.src.w + 'x' + tile.src.h;
-    if (S.embedded !== key) {
-      segBusy(t('aiSee')); await _yield();
-      const blob = await new Promise((res, rej) => tile.src.cv.toBlob((b) => b ? res(b) : rej(new Error('blob')), 'image/png'));
-      await call({ t: 'embed', blob }, 'embedded');
-      S.embedded = key;
+    if (S.busy) throw new Error('busy');
+    S.busy = true;
+    const gen = S.gen;
+    try {
+      /* 先报「加载模型」：模型缓存/初始化本身也要几秒，不能让用户以为已经卡住 */
+      segBusy(t('aiLoad')); await _yield();
+      await ensure();
+      if (S.gen !== gen) throw new Error('stale');
+      const key = tile.id + ':' + tile.src.w + 'x' + tile.src.h;
+      if (S.embedded !== key) {
+        segBusy(t('aiSee')); await _yield();
+        const blob = await new Promise((res, rej) => tile.src.cv.toBlob((b) => b ? res(b) : rej(new Error('blob')), 'image/png'));
+        await call({ t: 'embed', blob }, 'embedded', null, 120000);
+        if (S.gen !== gen) throw new Error('stale');
+        S.embedded = key;
+      }
+      segBusy(t('aiFind')); await _yield();
+      const r = await call({ t: 'click', pts: [x, y] }, 'mask', null, 120000);
+      if (S.gen !== gen) throw new Error('stale');
+      return r;
+    } finally {
+      S.busy = false;
+      segBusy('');
     }
-    segBusy(t('aiFind')); await _yield();
-    return await call({ t: 'click', pts: [x, y] }, 'mask');
   }
 
-  function reset() { S.embedded = ''; }
+  function reset() { S.embedded = ''; S.gen++; }
   return { ensure, pickAt, reset, setMode, kill, info: () => ({ ready: S.ready, mode: S.mode }), state: S };
 })();

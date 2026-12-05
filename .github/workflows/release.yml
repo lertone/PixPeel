@@ -53,6 +53,7 @@ jobs:
         with:
           name: PixPeel-${{ matrix.name }}
           if-no-files-found: error
+          retention-days: 7
           path: |
             dist/*.exe
             dist/*.dmg

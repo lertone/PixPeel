@@ -89,6 +89,7 @@ const VideoMat = (() => {
   function enter() {
     if (!V.mounted) mount();
     syncUi();
+    syncModel();
   }
 
   /* 切语言时重建页面文案；视频和已处理帧都保留 */

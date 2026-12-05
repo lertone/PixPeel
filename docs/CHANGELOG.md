@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.5.3
+
+- **Fixed the stuck “AI is finding the subject…” overlay after SlimSAM finishes**: the busy overlay was not cleared on success even though the element had already been created. It is now cleared on success, failure, image change and model switch.
+- **AI can no longer hang forever**: added staged status text (loading / looking / finding), a 2-minute inference timeout, worker crash handling, and cancellation when switching models.
+- **Downloaded models no longer show a “Download model” button**: both the Silueta panel and the video page hide it once the model is ready, and refresh the state when reopening the page.
+- Version 1.5.2 → 1.5.3.
+
 ## 1.5.2
 
 - **AI subject is back to SlimSAM**: the default is again the SlimSAM click picker from before 1.3.0, in quantized q8 or full-precision fp32. The model is downloaded and cached on first use, so it no longer inflates the installer.

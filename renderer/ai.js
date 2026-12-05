@@ -279,8 +279,11 @@ const AISubject = {
     } catch (e) {
       segBusy('');
       const msg = String(e && e.message || e);
-      if (msg !== 'busy' && msg !== 'stale') toast(t('aiFail', { e: msg.slice(0, 80) }));
+      if (msg !== 'busy' && msg !== 'stale' && msg !== 'cancelled') toast(t('aiFail', { e: msg.slice(0, 80) }));
       return false;
+    } finally {
+      /* 无论成功、失败还是切换模型，都不能把「正在找主体」留在画面上 */
+      segBusy('');
     }
   },
   async pickLargest() {
@@ -303,7 +306,7 @@ function aiPanel() {
     ${sil
       ? `<div class="airow"><span>${t('aiModelSize')}</span><span>44 MB · ${t('aiOptional')}</span></div>
          <div class="airow"><span>${t('aiState')}</span><span id="aiModelState">…</span></div>
-         <div class="chips"><button class="btn sm" id="aiModelDl">${t('modelDl')}</button></div>`
+         <div class="chips"><button class="btn sm" id="aiModelDl" hidden>${t('modelDl')}</button></div>`
       : `<div class="airow"><span>${t('aiModelSize')}</span><span>${aiPickMode === 'slimsam-fp32' ? '40–100 MB' : '15–40 MB'} · ${t('aiDlFirst')}</span></div>`}
     <div class="chips">${sil ? `<button class="btn sm" id="aiLargest">${t('aiLargest')}</button>` : ''}</div>
     <div class="tip">${sil ? t('tipAiSilueta') : t('tipAiSlim')}</div>
