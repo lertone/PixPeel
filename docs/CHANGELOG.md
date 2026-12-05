@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.5.1
+
+- **SVG canvas “Clear all” works again**: the SVG library and the canvas used the same element IDs for their buttons, so the canvas button ended up bound to the library action. They now use unique IDs and scoped lookups.
+- **SVG preview stays inside its window**: SVGs saved from the canvas carried the canvas's absolute-position style and `svSvg` class. The preview imported them as-is, so animations could paint outside the frame. The root is cleaned on load and every layer is clipped.
+- **SVG library thumbnails show content**: animated SVGs were blank or offset in the `<img>` thumbnails. They are now rendered inline, paused at frame 0, with prefixed IDs so multiple thumbnails cannot overwrite each other. The canvas asset rail uses the same thumbnails.
+- **Saved SVGs are clean**: saving to the SVG library and exporting no longer write `data-sg`, canvas position styles or the `svSvg` class, and reopening a file no longer nests layer groups.
+- **Electron 45**: upgraded from 33 to 45.6.1 (Chromium 156, Node 24). Windows 32-bit builds are discontinued because Electron no longer ships ia32 binaries; x64 and arm64 remain.
+- Version 1.5.0 → 1.5.1.
+
 ## 1.5.0
 
 - **Original image quality**: a single import is no longer squeezed into a 520px collage tile; single images keep up to 3000px and batch imports up to 1800px, so zooming and export stay much closer to the source.
