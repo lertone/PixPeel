@@ -161,7 +161,7 @@ PixPeel relies on what the desktop session allows. **Everything works on X11.** 
 | Notifications | ✅ | ⚠️ | Goes through xdg-desktop-portal; minimal desktops need a notification daemon |
 | “小剪动画” linking | ✅ | ✅ | Listens on `127.0.0.1` only |
 
-> The Wayland rows come from Electron 33’s documented limitations plus how this app is built (`overlay.html` / `live.html` use `BrowserWindow({x,y,width,height})` with `alwaysOnTop`), **not from item-by-item testing on a real Wayland machine**. If your results differ, please open an issue.
+> The Wayland rows come from Electron 45’s documented limitations plus how this app is built (`overlay.html` / `live.html` use `BrowserWindow({x,y,width,height})` with `alwaysOnTop`), **not from item-by-item testing on a real Wayland machine**. If your results differ, please open an issue.
 
 ### Working on Wayland
 

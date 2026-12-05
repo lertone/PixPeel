@@ -169,7 +169,7 @@ PixPeel 在 Linux 上依赖桌面环境提供的能力。**X11 会话下功能�
 | 系统通知 | ✅ | ⚠️ | 走 xdg-desktop-portal，一般可用；极简桌面要自己装通知服务 |
 | 和「小剪动画」联动 | ✅ | ✅ | 只监听 `127.0.0.1` |
 
-> Wayland 那几行的结论来自 Electron 33 的已知限制和本项目的实现方式（`overlay.html` / `live.html` 用 `BrowserWindow({x,y,width,height})` 绝对定位 + `alwaysOnTop`），**没有在真机 Wayland 上逐项验证过**。你在 Wayland 上试出来的结果和这里不一致，欢迎开 issue 纠正。
+> Wayland 那几行的结论来自 Electron 45 的已知限制和本项目的实现方式（`overlay.html` / `live.html` 用 `BrowserWindow({x,y,width,height})` 绝对定位 + `alwaysOnTop`），**没有在真机 Wayland 上逐项验证过**。你在 Wayland 上试出来的结果和这里不一致，欢迎开 issue 纠正。
 
 ### Wayland 下怎么用
 
