@@ -506,14 +506,19 @@ const VideoMat = (() => {
 
   /* 透明 GIF：gifenc 的 1-bit alpha 会把半透明压成透明/不透明，体积比 APNG 小 */
   async function exportGif() {
-    if (!V.frames.length) return;
+    if (!V.frames.length || V.busy) return;
     if (V.frames.length > 240 || V.outW * V.outH > 1200000) { toast(t('vidGifLimit')); return; }
     if (typeof gifenc === 'undefined') { toast(t('vidExportFail')); return; }
+    V.busy = true; V.cancel = false;
+    syncUi();
     try {
-      setStatus(t('vidGifBusy')); await _yield();
+      busy(true, t('vidGifBusy'));
+      setStatus(t('vidGifBusy')); progress(0); await _yield();
       const gif = gifenc.GIFEncoder();
       const delay = Math.max(20, Math.round(1000 / (V.outFps || 15)));
       for (let i = 0; i < V.frames.length; i++) {
+        /* 每帧都检查停止：GIF 量化是同步计算，不能只在每 4 帧的 _yield 处响应 */
+        if (V.cancel) { setStatus(t('vidCancelled')); return; }
         const bmp = await createImageBitmap(V.frames[i]);
         const cv = document.createElement('canvas'); cv.width = V.outW; cv.height = V.outH;
         const g = cv.getContext('2d', { willReadFrequently: true });
@@ -533,12 +538,14 @@ const VideoMat = (() => {
           await _yield();
         }
       }
+      if (V.cancel) { setStatus(t('vidCancelled')); return; }
       gif.finish();
       const bytes = gif.bytes();
       const base = String(V.name || 'video').replace(/\.[^.]+$/, '');
       const ok = await api.saveAs({ name: base + '-matte.gif', data: bytes, filters: [{ name: 'GIF', extensions: ['gif'] }] });
       setStatus(ok ? t('vidGifDone', { s: fmtSize(bytes.length) }) : t('saveFail'));
     } catch (e) { console.warn('gif export failed', e); toast(t('vidExportFail')); setStatus(t('vidExportFail')); }
+    finally { V.busy = false; busy(false); syncUi(); }
   }
 
   async function exportApng() {
