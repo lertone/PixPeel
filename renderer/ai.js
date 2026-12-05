@@ -188,6 +188,20 @@ const AISubject = (() => {
     return null;
   }
 
+  /* 模型没找到主体时的兜底：按点击位置用魔棒取一块，至少不让点击完全没反应 */
+  function wandFallback(x, y) {
+    try {
+      const mask = segWand(x, y, (typeof SEG !== 'undefined' && SEG.wtol) || 32);
+      let hit = 0;
+      for (let i = 0; i < mask.length && !hit; i++) if (mask[i]) hit = 1;
+      if (!hit) return false;
+      segApply(mask); segList(); segRender();
+      if (typeof segParams === 'function') segParams();
+      toast(t('aiWandFallback'));
+      return true;
+    } catch (e) { return false; }
+  }
+
   /** 点画面里的主体：只取包含该点的那一个连通块；点不到就裁剪放大再试 */
   async function pickAt(x, y) {
     try {
@@ -210,12 +224,15 @@ const AISubject = (() => {
         if (typeof segParams === 'function') segParams();
         return true;
       }
+      if (wandFallback(x, y)) return true;
       toast(t('aiNoSubject'));
       return false;
     } catch (e) {
       A.lastError = String(e && e.message || e);
       segBusy('');
       const msg = String(e && e.message || e);
+      /* Silueta 是「显著主体」模型，纯 UI / 没明显主体时会返回空，不是坏了 */
+      if (/found nothing|no mask/i.test(msg) && wandFallback(x, y)) return true;
       if (msg !== 'busy' && msg !== 'stale') toast(t('aiFail', { e: msg.slice(0, 60) }));
       return false;
     }

@@ -15,7 +15,7 @@ const APP = require('./config');
 /* 必须在 ready 之前设置：Windows 通知的名称/图标、userData 目录都靠它 */
 app.setName(APP.name);
 if (process.platform === 'win32') app.setAppUserModelId(APP.appId);
-const { listLib, listSvg, resolveSafe, safeName, uniquePath } = require('./lib');
+const { listLib, listSvg, resolveSafe, safeName, uniquePath, EXT, EXT_SVG } = require('./lib');
 const server = require('./server');
 const updater = require('./updater');
 
@@ -431,7 +431,45 @@ function tarPick(gz, want) {
 }
 
 /* ---------- IPC ---------- */
+/* 旧版本会按「批次时间」建文件夹；新版本统一收进 PNG / SVG。
+   启动时把旧文件夹里的素材搬过去，之后不再生成时间文件夹。 */
+function migrateLibrary(dir) {
+  try {
+    if (!dir) return;
+    const png = path.join(dir, 'PNG'), svg = path.join(dir, 'SVG');
+    ensureDir(png); ensureDir(svg);
+    const move = (src, dstDir) => {
+      try {
+        const ext = path.extname(src).toLowerCase();
+        const base = path.basename(src, ext);
+        const out = uniquePath(dstDir, safeName(base), ext);
+        try { fs.renameSync(src, out); }
+        catch (e) { fs.copyFileSync(src, out); fs.unlinkSync(src); }
+      } catch (e) { console.warn('move failed', src, e); }
+    };
+    for (const d of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (d.name === 'PNG' || d.name === 'SVG' || d.name.startsWith('.')) continue;
+      const full = path.join(dir, d.name);
+      if (d.isDirectory()) {
+        let sub = [];
+        try { sub = fs.readdirSync(full, { withFileTypes: true }); } catch (e) { continue; }
+        for (const f of sub) {
+          if (!f.isFile()) continue;
+          const ext = path.extname(f.name).toLowerCase();
+          if (EXT_SVG.has(ext)) move(path.join(full, f.name), svg);
+          else if (EXT.has(ext)) move(path.join(full, f.name), png);
+        }
+        try { fs.rmdirSync(full); } catch (e) { /* 还有别的文件就留着 */ }
+      } else if (d.isFile()) {
+        const ext = path.extname(d.name).toLowerCase();
+        if (EXT_SVG.has(ext)) move(full, svg);
+        else if (EXT.has(ext)) move(full, png);
+      }
+    }
+  } catch (e) { console.warn('migrateLibrary failed', e); }
+}
 function ipc() {
+  try { migrateLibrary(settings && settings.saveDir); } catch (e) { /* ignore */ }
   ipcMain.handle('settings:get', () => publicSettings());
   ipcMain.handle('settings:set', async (e, patch) => {
     const old = { ...settings };
@@ -482,8 +520,7 @@ function ipc() {
   ipcMain.handle('lib:saveSvg', (e, o) => {
     if (!o || !o.data) return { ok: false };
     try {
-      ensureDir(settings.saveDir);
-      const dir = path.join(settings.saveDir, safeName(o.group || T('grpSvg', { s: stamp() })));
+      const dir = path.join(settings.saveDir, 'SVG');
       ensureDir(dir);
       const out = uniquePath(dir, safeName(o.name || 'svg'), '.svg');
       fs.writeFileSync(out, Buffer.from(o.data));
@@ -502,10 +539,9 @@ function ipc() {
   ipcMain.handle('save:elements', (e, o) => {
     const files = (o && o.files) || [];
     if (!files.length) return { ok: false };
-    ensureDir(settings.saveDir);
     const quiet = !!o.quiet;
-    const group = safeName((o.group || T('grpCap', { s: stamp() })));
-    const dir = path.join(settings.saveDir, group);
+    /* 统一放在 PixPeel/PNG，不再按批次生成时间文件夹 */
+    const dir = path.join(settings.saveDir, 'PNG');
     ensureDir(dir);
     let n = 0;
     for (const f of files) {
@@ -538,6 +574,7 @@ function ipc() {
   ipcMain.handle('settings:reset', async () => {
     const keepDir = settings.saveDir;
     settings = Object.assign(DEFAULTS(), { saveDir: keepDir });
+    migrateLibrary(settings.saveDir);
     applyTheme(); registerHotkeys(); await applyServer();
     try { app.setLoginItemSettings({ openAtLogin: false }); } catch (err) { /* ignore */ }
     saveSettings(); refreshTrayMenu();
@@ -551,7 +588,7 @@ function ipc() {
   const SR_ASSETS = {
     'sr/model.onnx': path.join(__dirname, 'renderer', 'vendor', 'models', 'realesr-general-x4v3.onnx'),
     'ai/model.onnx': path.join(__dirname, 'renderer', 'vendor', 'models', 'silueta.onnx'),
-    'video/model.onnx': path.join(__dirname, 'renderer', 'vendor', 'models', 'modnet.onnx'),
+    'video/rvm.onnx': path.join(__dirname, 'renderer', 'vendor', 'models', 'rvm.onnx'),
     'sr/ort-wasm-simd-threaded.wasm': path.join(__dirname, 'renderer', 'vendor', 'ort', 'ort-wasm-simd-threaded.wasm'),
     'sr/ort-wasm-simd-threaded.jsep.wasm': path.join(__dirname, 'renderer', 'vendor', 'ort', 'ort-wasm-simd-threaded.jsep.wasm')
   };

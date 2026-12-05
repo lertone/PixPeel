@@ -119,10 +119,18 @@ v1.3.1 把原来的 SlimSAM「AI 点选」整个换掉了：不再有选中点 /
 ### 视频抠图（v1.4.0）
 
 - 入口：导航 `video`，页面在 `renderer/video.js`，视图 `#v-video`；`showView('video')` 会调 `VideoMat.enter()`。
-- 模型：`renderer/vendor/models/modnet.onnx` 是 **量化版 MODNet**（约 6.6MB，Apache-2.0，来自 `Xenova/modnet`），主进程白名单名 `video/model.onnx`。
-- **必须用 WASM**：实测 fp32 模型在 ORT Web 的 WebGPU 后端会输出错误蒙版（均值 0.02 而不是 0.66），量化版在 WASM 上正确，约 1.5 秒/帧（512 短边）。不要为了速度改回 WebGPU。
-- 处理：`<video>` 逐帧 seek → 512 短边、32 对齐输入 → alpha → 时序平滑（变化 >0.5 不混，避免拖影）→ 羽化 → `destination-in` 合成 → PNG Blob。输出尺寸 1080/720/480/原始（最长 1920），帧率 12/15/24/30。
-- 导出：PNG 序列用 `fflate.zipSync`（store 模式，不压缩）；APNG 用 `UPNG.encode` + `pako`，只对 ≤72 帧且 ≤500k 像素开放，避免内存爆炸。模型 / 库都内置，不联网。
+- 模型：`renderer/vendor/models/rvm.onnx` 是 **RVM MobileNetV3 fp32**（约 15MB，GPL-3.0，来自 PeterL1n/RobustVideoMatting v1.0.0），主进程白名单名 `video/rvm.onnx`。GPL 组件和 PolyForm 非商用许可并存，发布时必须保留源码与 NOTICES 里的说明。
+- 处理：`<video>` 逐帧 seek → 512 短边、32 对齐输入 → RVM（带 `r1i..r4i` 循环状态，`downsample_ratio=0.5`）→ `pha` → 羽化 → `destination-in` 合成 → PNG Blob。输出尺寸 1080/720/480/原始（最长 1920），帧率 12/15/24/30；9:16 用 `fitCanvas()` 按舞台尺寸完整显示。
+- 导出：PNG 序列用 `fflate.zipSync`（store 模式，不压缩）；GIF 用 `gifenc`（`rgba4444` + 1-bit alpha，≤240 帧且 ≤1.2MP）；APNG 用 `UPNG.encode` + `pako`（≤72 帧且 ≤500k 像素）。导出后显示文件大小，`#vidSizeInfo` 显示 PNG 总大小。
+- 取消：`V.cancel` 只在下一次循环检查，不能打断当前推理；已处理的帧保留，按钮仍可导出。
+
+### 1.5.0 修复 / 存储要点
+
+- **图片清晰度**：`segPrep(el,w,h,maxSide)` 单图上限 3000、批量 1800；`segLayout()` 单图 `sc=1`，不再缩成 520px 拼贴块。
+- **AI 兜底**：Silueta 返回 `AI found nothing` 或裁剪也失败时，`wandFallback()` 用 `segWand` 按点击位置取一块，并 toast 说明。
+- **库存储**：`save:elements` 固定写 `<saveDir>/PNG`，`lib:saveSvg` 固定写 `<saveDir>/SVG`；`migrateLibrary()` 启动时把旧时间文件夹里的文件搬进这两个目录并删除空目录。不要再按 `group` 建时间文件夹。
+- **多选**：`gridSelectInit()` 的 `.libCk` 常显（CSS opacity），`sync()` 在 `sel.size>0` 时也显示批量栏，不再依赖「多选」模式按钮。
+- **SVG 预览**：`svgPreview(rel)` 是小窗内联渲染；`svgSetPaused()` 同时处理 SMIL（`pauseAnimations`）和 CSS（`.svgPaused *{animation-play-state:paused}`）。库卡片点击开预览，卡片上的「编辑」才进画布。
 - 取消：`V.cancel` 只在下一次循环检查，不能打断当前推理；已处理的帧保留，按钮仍可导出。
 
 ### 1.4.1 修复要点

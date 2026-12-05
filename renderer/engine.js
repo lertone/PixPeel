@@ -32,9 +32,10 @@ function segAddTile(src,name){
 }
 function segLayout(){
   const ts=SEG.tiles;if(!ts.length){SEG.wall={w:0,h:0};return}
+  /* 单图不缩成 520px 的拼贴块，按原尺寸显示，放大才不会糊 */
   const GAP=SEG.gap;
-  /* 所有图统一缩放（大小一致才好看），但高度按实际内容算，别留空白 */
-  let sc=1;for(const t of ts)sc=Math.min(sc,SEG.tileH/t.h);
+  let sc=1;
+  if(ts.length>1)for(const t of ts)sc=Math.min(sc,SEG.tileH/t.h);
   let tw=0;for(const t of ts){t.sc=sc;tw=Math.max(tw,t.w*sc)}
   const cols=Math.max(1,Math.ceil(Math.sqrt(ts.length))),rows=Math.ceil(ts.length/cols);
   const rowH=[];ts.forEach((t,i)=>{const r=Math.floor(i/cols);rowH[r]=Math.max(rowH[r]||0,t.h*t.sc)});
@@ -48,9 +49,11 @@ function segTileAt(wx,wy){
 }
 function segCurTile(){return SEG.tiles[SEG.cur]||null}
 const SEGCOL=['#ff5d8f','#4dd0e1','#ffd54f','#9ccc65','#b388ff','#ff8a65','#4db6ac','#f06292','#7986cb','#aed581','#ffb74d','#4fc3f7'];
-function segPrep(el,w,h){
-  const s=Math.min(1,1600/Math.max(w,h)),W=Math.max(1,Math.round(w*s)),H=Math.max(1,Math.round(h*s));
-  const cv=document.createElement('canvas');cv.width=W;cv.height=H;const g=cv.getContext('2d',{willReadFrequently:true});g.drawImage(el,0,0,W,H);
+function segPrep(el,w,h,maxSide){
+  /* 单图编辑尽量保留原图分辨率；批量拼贴墙用 1800 够看，避免多张大图一起爆内存 */
+  const cap=maxSide||1600;
+  const s=Math.min(1,cap/Math.max(w,h)),W=Math.max(1,Math.round(w*s)),H=Math.max(1,Math.round(h*s));
+  const cv=document.createElement('canvas');cv.width=W;cv.height=H;const g=cv.getContext('2d',{willReadFrequently:true});g.imageSmoothingQuality='high';g.drawImage(el,0,0,W,H);
   const id=g.getImageData(0,0,W,H);return{w:W,h:H,data:id.data,cv};
 }
 /* 膨胀（盒形，行列各一遍） */

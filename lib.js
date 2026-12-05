@@ -52,4 +52,4 @@ function uniquePath(dir, base, ext) {
   return p;
 }
 
-module.exports = { listLib, listSvg, resolveSafe, safeName, uniquePath, EXT };
+module.exports = { listLib, listSvg, resolveSafe, safeName, uniquePath, EXT, EXT_SVG };

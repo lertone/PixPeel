@@ -8,12 +8,20 @@ Silueta / U²-Net general subject model
 - License: Apache License 2.0
 - Copyright belongs to the original U²-Net / rembg authors.
 
-MODNet portrait video matting
-- Files: renderer/vendor/models/modnet.onnx
-- Source: https://huggingface.co/Xenova/modnet (quantized ONNX export), original
-  https://github.com/ZHKKKe/MODNet
-- License: Apache License 2.0
-- Copyright belongs to the original MODNet authors.
+RVM / Robust Video Matting
+- Files: renderer/vendor/models/rvm.onnx
+- Source: https://github.com/PeterL1n/RobustVideoMatting
+  (rvm_mobilenetv3_fp32.onnx from the v1.0.0 release)
+- License: GNU General Public License v3.0
+- Copyright belongs to the original RVM authors.
+- Note: PixPeel's source is published in the same repository. Distributing a build
+  that includes this model must comply with GPL-3.0. If you need a non-GPL build,
+  remove this model and the video matting feature.
+
+gifenc
+- Files: renderer/vendor/gifenc.global.js
+- Source: https://github.com/mattdesl/gifenc
+- License: MIT
 
 Real-ESRGAN general x4v3
 - Files: renderer/vendor/models/realesr-general-x4v3.onnx

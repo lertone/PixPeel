@@ -1,16 +1,16 @@
-/* PixPeel · 视频抠图（MODNet 人像视频，1.4.0）
+/* PixPeel · 视频抠图（RVM 人像 / 全身视频，1.5.0）
  *
- * 本地处理，不上传：<video> 逐帧 seek → MODNet 出 alpha → 时序平滑 + 羽化 →
- * 透明底 PNG 序列（ZIP）或短片段 APNG。模型随安装包内置，用 WASM 推理。
+ * 本地处理，不上传：<video> 逐帧 seek → RVM 出 alpha（循环状态）→ 羽化 →
+ * 透明底 PNG 序列（ZIP）/ GIF / APNG。模型随安装包内置，用 WASM 推理。
  *
- * 说明：MODNet 是人像视频模型（Apache-2.0，量化版约 6.6MB），适合人物 / 半身 / 手机自拍；
- * 宠物、商品等任意物体后续再接 SAM2 / BEN2 路线。
+ * 说明：RVM MobileNetV3（GPL-3.0，约 15MB）比 MODNet 更完整地覆盖全身和远景，
+ * 512 短边实测约 0.7 秒/帧（含合成与编码）。
  */
 const VideoMat = (() => {
   const V = {
     mounted: false, video: null, file: null, url: '', name: '',
     w: 0, h: 0, duration: 0, outW: 0, outH: 0, outFps: 15,
-    session: null, loading: null, ep: '', failed: false,
+    session: null, loading: null, ep: '', failed: false, rec: null,
     frames: [], rawFrames: null, previews: [], previewIdx: 0, previewTimer: 0,
     busy: false, cancel: false, lastBlob: null
   };
@@ -46,7 +46,7 @@ const VideoMat = (() => {
         <aside class="vidSide">
           <div class="vidGrp">
             <div class="gt">${t('vidModel')}</div>
-            <div class="vidModel"><b>MODNet</b><span>${t('vidModelDesc')}</span></div>
+            <div class="vidModel"><b>RVM</b><span>${t('vidModelDesc')}</span></div>
             <div class="vidState" id="vidState">${t('vidModelIdle')}</div>
           </div>
           <div class="vidGrp">
@@ -73,8 +73,10 @@ const VideoMat = (() => {
           <div class="vidGrp">
             <div class="gt">${t('vidExport')}</div>
             <div class="vidBtns"><button class="btn" id="vidZip" type="button" disabled>${t('vidZip')}</button>
+              <button class="btn" id="vidGif" type="button" disabled>${t('vidGif')}</button>
               <button class="btn" id="vidApng" type="button" disabled>${t('vidApng')}</button></div>
             <div class="tip">${t('vidExportTip')}</div>
+            <div class="tip" id="vidSizeInfo"></div>
           </div>
         </aside>
       </div>
@@ -106,6 +108,7 @@ const VideoMat = (() => {
     $('#vidStart').onclick = start;
     $('#vidCancel').onclick = cancel;
     $('#vidZip').onclick = exportZip;
+    $('#vidGif').onclick = exportGif;
     $('#vidApng').onclick = exportApng;
     $('#vidPlay').onclick = togglePlay;
     $('#vidSeek').oninput = (e) => { if (V.frames.length) showPreview(Math.round(e.target.value / 1000 * (V.frames.length - 1))); else if (V.video) seek(V.video, e.target.value / 1000 * V.duration).then(drawOriginal); };
@@ -176,10 +179,18 @@ const VideoMat = (() => {
     if (play) play.disabled = !V.frames.length;
     if (seekEl) seekEl.disabled = !V.video && !V.frames.length;
     const cancelBtn = $('#vidCancel'); if (cancelBtn) cancelBtn.hidden = !V.busy;
-    const zip = $('#vidZip'), apng = $('#vidApng');
+    const zip = $('#vidZip'), apng = $('#vidApng'), gif = $('#vidGif');
     if (zip) zip.disabled = !V.frames.length || V.busy;
+    if (gif) gif.disabled = !V.frames.length || V.busy;
     if (apng) apng.disabled = !(V.rawFrames && V.rawFrames.length) || V.busy;
     const empty = $('#vidEmpty'); if (empty) empty.style.display = V.video ? 'none' : '';
+    const sizeInfo = $('#vidSizeInfo');
+    if (sizeInfo) {
+      if (V.frames.length) {
+        let n = 0; for (const b of V.frames) n += b.size || 0;
+        sizeInfo.textContent = t('vidSizeInfo', { n: V.frames.length, s: fmtSize(n) });
+      } else sizeInfo.textContent = '';
+    }
     const time = $('#vidTime');
     if (time) time.textContent = V.frames.length ? t('vidFramesShort', { n: V.frames.length, t: fmt(V.frames.length / (V.outFps || 15)) }) : `0:00 / ${fmt(V.duration)}`;
   }
@@ -188,6 +199,19 @@ const VideoMat = (() => {
     t = Math.max(0, t || 0); const m = Math.floor(t / 60), s = Math.floor(t % 60);
     return m + ':' + String(s).padStart(2, '0');
   }
+  function fmtSize(n) {
+    n = Math.max(0, +n || 0);
+    return n >= 1048576 ? (n / 1048576).toFixed(n >= 10485760 ? 0 : 1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
+  }
+  /* 9:16 竖屏视频也要完整落在画框里：按舞台尺寸等比算 CSS 宽高 */
+  function fitCanvas(cv) {
+    const st = $('#vidStage'); if (!st || !cv || !cv.width || !cv.height) return;
+    const sw = Math.max(40, st.clientWidth - 20), sh = Math.max(40, st.clientHeight - 20);
+    const k = Math.min(sw / cv.width, sh / cv.height);
+    cv.style.width = Math.max(1, Math.round(cv.width * k)) + 'px';
+    cv.style.height = Math.max(1, Math.round(cv.height * k)) + 'px';
+  }
+  window.addEventListener('resize', () => fitCanvas($('#vidCv')));
 
   function seek(v, t) {
     return new Promise((res, rej) => {
@@ -206,6 +230,7 @@ const VideoMat = (() => {
     cv.width = V.w; cv.height = V.h;
     const g = cv.getContext('2d'); g.clearRect(0, 0, V.w, V.h);
     try { g.drawImage(V.video, 0, 0, V.w, V.h); } catch (e) { }
+    fitCanvas(cv);
   }
 
   function drawImageEl(img) {
@@ -214,6 +239,7 @@ const VideoMat = (() => {
     cv.height = img.height || img.naturalHeight || V.outH || V.h;
     const g = cv.getContext('2d'); g.clearRect(0, 0, cv.width, cv.height);
     g.drawImage(img, 0, 0, cv.width, cv.height);
+    fitCanvas(cv);
   }
 
   function showPreview(i) {
@@ -233,24 +259,37 @@ const VideoMat = (() => {
     }, 1000 / (V.outFps || 15));
   }
 
+  /* RVM 的四个循环状态：空状态是 1×1，通道 16/20/40/64 */
+  function zeroRec() {
+    return {
+      r1i: new ort.Tensor('float32', new Float32Array(16), [1, 16, 1, 1]),
+      r2i: new ort.Tensor('float32', new Float32Array(20), [1, 20, 1, 1]),
+      r3i: new ort.Tensor('float32', new Float32Array(40), [1, 40, 1, 1]),
+      r4i: new ort.Tensor('float32', new Float32Array(64), [1, 64, 1, 1])
+    };
+  }
+  const dsRatio = () => new ort.Tensor('float32', new Float32Array([0.375]), [1]);
+
   async function ensureModel() {
     if (V.session) return;
     if (V.loading) return V.loading;
     V.loading = (async () => {
-      const bytes = await api.readAsset('video/model.onnx');
-      if (!bytes) throw new Error('MODNet model missing');
+      const bytes = await api.readAsset('video/rvm.onnx');
+      if (!bytes) throw new Error('RVM model missing');
       const model = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
       const wasm = await api.readAsset('sr/ort-wasm-simd-threaded.jsep.wasm');
       if (!wasm) throw new Error('WASM runtime missing');
-      /* 量化版 MODNet 用 WASM 跑最稳：实测 WebGPU 对 fp32 版会输出错误蒙版，
-         量化版在 WebGPU / WASM 上结果一致，但速度差不多，所以直接用 WASM。 */
+      /* RVM MobileNetV3 fp32：WASM 实测 512 短边约 0.2 秒/帧，比 MODNet 快很多；
+         循环状态让它在全身 / 远景上更稳。 */
       ort.env.wasm.numThreads = 1; ort.env.wasm.proxy = false;
       ort.env.wasm.wasmBinary = wasm.buffer.slice(wasm.byteOffset, wasm.byteOffset + wasm.byteLength);
       V.session = await ort.InferenceSession.create(model, { executionProviders: ['wasm'], graphOptimizationLevel: 'all' });
       V.ep = 'wasm';
-      /* 先跑一帧 512×512 空输入，把首次算子初始化时间挪到开始之前 */
-      const warm = new Float32Array(3 * 512 * 512);
-      await V.session.run({ input: new ort.Tensor('float32', warm, [1, 3, 512, 512]) });
+      /* 用空帧把首次算子初始化挪到开始之前 */
+      const warm = new Float32Array(3 * 384 * 384);
+      const feeds = Object.assign({ src: new ort.Tensor('float32', warm, [1, 3, 384, 384]), downsample_ratio: dsRatio() }, zeroRec());
+      await V.session.run(feeds);
+      V.rec = zeroRec();
       setState(t('vidBackendCpu'));
     })();
     try { await V.loading; }
@@ -347,10 +386,10 @@ const VideoMat = (() => {
     const modelCv = document.createElement('canvas'); modelCv.width = mw; modelCv.height = mh;
     const mg = modelCv.getContext('2d', { willReadFrequently: true });
     mg.imageSmoothingEnabled = true; mg.imageSmoothingQuality = 'high';
-    let prev = null;
     busy(true, t('vidBusyModel')); setStatus(t('vidBusyModel')); syncUi();
     try {
       await ensureModel();
+      V.rec = zeroRec();
       busy(true, t('vidBusyWork'));
       for (let i = 0; i < total; i++) {
         if (V.cancel) break;
@@ -360,15 +399,16 @@ const VideoMat = (() => {
         const n = mw * mh, inp = new Float32Array(n * 3);
         for (let k = 0; k < n; k++) {
           const j = k * 4;
-          inp[k] = (d[j] / 255 - 0.5) / 0.5;
-          inp[n + k] = (d[j + 1] / 255 - 0.5) / 0.5;
-          inp[n * 2 + k] = (d[j + 2] / 255 - 0.5) / 0.5;
+          inp[k] = d[j] / 255;
+          inp[n + k] = d[j + 1] / 255;
+          inp[n * 2 + k] = d[j + 2] / 255;
         }
         const tensor = new ort.Tensor('float32', inp, [1, 3, mh, mw]);
-        const res = await V.session.run({ input: tensor });
-        const ot = res.output || res[Object.keys(res)[0]];
+        const res = await V.session.run(Object.assign({ src: tensor, downsample_ratio: dsRatio() }, V.rec));
+        /* 把循环状态带到下一帧：RVM 靠它保持时序稳定，并补全遮挡/远景 */
+        V.rec = { r1i: res.r1o, r2i: res.r2o, r3i: res.r3o, r4i: res.r4o };
+        const ot = res.pha;
         let alpha = resizeAlpha(ot.data, mw, mh, V.outW, V.outH);
-        alpha = smoothAlpha(alpha, prev); prev = alpha;
         alpha = featherAlpha(alpha, V.outW, V.outH, feather);
         const cv = await compose(V.video, alpha, V.outW, V.outH);
         const blob = await blobOf(cv);
@@ -420,8 +460,45 @@ const VideoMat = (() => {
       const zip = fflate.zipSync(files, { level: 0 });
       const base = String(V.name || 'video').replace(/\.[^.]+$/, '');
       const ok = await api.saveAs({ name: base + '-matte.zip', data: zip, filters: [{ name: 'ZIP', extensions: ['zip'] }] });
-      setStatus(ok ? t('vidZipDone', { n: V.frames.length }) : t('saveFail'));
+      setStatus(ok ? t('vidZipDone', { n: V.frames.length, s: fmtSize(zip.length) }) : t('saveFail'));
     } catch (e) { console.warn(e); toast(t('vidExportFail')); }
+  }
+
+  /* 透明 GIF：gifenc 的 1-bit alpha 会把半透明压成透明/不透明，体积比 APNG 小 */
+  async function exportGif() {
+    if (!V.frames.length) return;
+    if (V.frames.length > 240 || V.outW * V.outH > 1200000) { toast(t('vidGifLimit')); return; }
+    if (typeof gifenc === 'undefined') { toast(t('vidExportFail')); return; }
+    try {
+      setStatus(t('vidGifBusy')); await _yield();
+      const gif = gifenc.GIFEncoder();
+      const delay = Math.max(20, Math.round(1000 / (V.outFps || 15)));
+      for (let i = 0; i < V.frames.length; i++) {
+        const bmp = await createImageBitmap(V.frames[i]);
+        const cv = document.createElement('canvas'); cv.width = V.outW; cv.height = V.outH;
+        const g = cv.getContext('2d', { willReadFrequently: true });
+        g.drawImage(bmp, 0, 0, V.outW, V.outH);
+        if (bmp.close) bmp.close();
+        const rgba = new Uint8Array(g.getImageData(0, 0, V.outW, V.outH).data.buffer);
+        const palette = gifenc.quantize(rgba, 256, { format: 'rgba4444', oneBitAlpha: 127 });
+        const index = gifenc.applyPalette(rgba, palette, 'rgba4444');
+        const ti = palette.findIndex(c => c && c.length > 3 && c[3] === 0);
+        gif.writeFrame(index, V.outW, V.outH, {
+          palette, delay, repeat: 0,
+          transparent: ti >= 0, transparentIndex: ti >= 0 ? ti : 0
+        });
+        if (i % 4 === 0) {
+          setStatus(t('vidGifFrame', { i: i + 1, n: V.frames.length }));
+          progress(Math.round((i + 1) / V.frames.length * 100));
+          await _yield();
+        }
+      }
+      gif.finish();
+      const bytes = gif.bytes();
+      const base = String(V.name || 'video').replace(/\.[^.]+$/, '');
+      const ok = await api.saveAs({ name: base + '-matte.gif', data: bytes, filters: [{ name: 'GIF', extensions: ['gif'] }] });
+      setStatus(ok ? t('vidGifDone', { s: fmtSize(bytes.length) }) : t('saveFail'));
+    } catch (e) { console.warn('gif export failed', e); toast(t('vidExportFail')); setStatus(t('vidExportFail')); }
   }
 
   async function exportApng() {
@@ -434,7 +511,7 @@ const VideoMat = (() => {
       const ab = UPNG.encode(V.rawFrames, V.outW, V.outH, 0, delays);
       const base = String(V.name || 'video').replace(/\.[^.]+$/, '');
       const ok = await api.saveAs({ name: base + '-matte.png', data: new Uint8Array(ab), filters: [{ name: 'APNG', extensions: ['png'] }] });
-      setStatus(ok ? t('vidApngDone') : t('saveFail'));
+      setStatus(ok ? t('vidApngDone', { s: fmtSize(ab.byteLength) }) : t('saveFail'));
     } catch (e) { console.warn(e); toast(t('vidExportFail')); }
   }
 

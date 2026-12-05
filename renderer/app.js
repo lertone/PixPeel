@@ -166,7 +166,7 @@ async function runBatch(fn) {
 }
 function openImage(el, w, h, name) {
   /* 批量导入：每张图都是拼贴墙上的一块，元素全部汇总到一个列表里 */
-  const src = segPrep(el, w, h);
+  const src = segPrep(el, w, h, BATCH > 1 ? 1800 : 3000);
   const tile = segAddTile(src, name);
   const tileIdx = SEG.tiles.length - 1;
   SEG.cur = tileIdx;
@@ -1324,9 +1324,9 @@ function gridSelectInit(host) {
   };
   if (modeBtn) modeBtn.onclick = () => { multiOn = !multiOn; if (!multiOn) sel.clear(); sync(); };
   const sync = () => {
-    host.classList.toggle('libMultiOn', multiOn);
+    host.classList.toggle('libMultiOn', multiOn || sel.size > 0);
     if (modeBtn) { modeBtn.textContent = multiOn ? t('libMultiExit') : t('libMulti'); modeBtn.title = t('libMultiTip'); modeBtn.classList.toggle('on', multiOn); }
-    if (bar) bar.hidden = !multiOn;
+    if (bar) bar.hidden = !multiOn && sel.size === 0;
     for (const c of cells()) {
       const on = sel.has(c.dataset.rel);
       c.classList.toggle('picked', on);

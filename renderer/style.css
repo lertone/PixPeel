@@ -200,6 +200,15 @@ select:hover{border-color:var(--mint)}
 #svgCodeModal .card{width:min(720px,92vw);max-height:84vh;display:flex;flex-direction:column;background:var(--panel);border:1px solid var(--line2);border-radius:14px;box-shadow:0 24px 70px rgba(0,0,0,.45)}
 #svgCodeModal header{display:flex;align-items:center;gap:10px;padding:14px 18px;border-bottom:1px solid var(--line);font-weight:650;font-size:15px}
 #svgCodeModal header .sp{flex:1}
+#svgPreviewModal{position:fixed;inset:0;background:rgba(5,8,14,.62);display:none;place-items:center;z-index:50;backdrop-filter:blur(3px)}
+#svgPreviewModal.on{display:grid}
+#svgPreviewModal .card{width:min(960px,94vw);height:min(760px,88vh);display:flex;flex-direction:column;background:var(--panel);border:1px solid var(--line2);border-radius:14px;box-shadow:0 24px 70px rgba(0,0,0,.45)}
+#svgPreviewModal header{display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid var(--line);font-weight:650;font-size:14px}
+#svgPreviewModal header .sp{flex:1}
+.svpvStage{flex:1;min-height:0;display:grid;place-items:center;overflow:hidden;padding:10px;
+  background:conic-gradient(var(--chk1) 25%,var(--chk2) 0 50%,var(--chk1) 0 75%,var(--chk2) 0) 0 0/18px 18px}
+.svpvSvg{width:100%;height:100%;display:block}
+.svgPaused *{animation-play-state:paused!important}
 .svgCodeBody{padding:14px 18px;display:flex;flex-direction:column;gap:10px;min-height:0}
 #svgCodeArea{width:100%;min-height:300px;flex:1;box-sizing:border-box;resize:vertical;background:var(--raise);color:var(--tx);border:1px solid var(--line);border-radius:8px;padding:10px 12px;font:12.5px/1.55 ui-monospace,Consolas,monospace}
 #docModal header{display:flex;align-items:center;gap:10px;padding:14px 18px;border-bottom:1px solid var(--line);font-weight:650;font-size:15px}
@@ -316,6 +325,7 @@ select:hover{border-color:var(--mint)}
 .bd-trow select{flex:1;min-width:0}
 .bd-trow input[type=number]{width:58px}
 .bd-trow input[type=color]{flex:0 0 auto}
+.bd-trow b{min-width:36px;flex:none;text-align:right;font-variant-numeric:tabular-nums;color:var(--tx);font-weight:500}
 .bd-tx .btn.on{outline:2px solid var(--mint);outline-offset:1px}
 .bd-tx .btn i{font-style:italic}
 
@@ -450,8 +460,9 @@ select:hover{border-color:var(--mint)}
 /* 素材库：等待删除确认的格子 */
 .cell.pending{opacity:.42;filter:grayscale(.6)}
 .cell.picked{border-color:var(--mint);outline:2px solid var(--mint);outline-offset:-2px}
-.cell .libCk{position:absolute;right:7px;top:7px;z-index:2;width:15px;height:15px;accent-color:var(--mint);margin:0;cursor:pointer;display:none}
-.libMultiOn .cell .libCk{display:block}
+.cell .libCk{position:absolute;right:7px;top:7px;z-index:2;width:15px;height:15px;accent-color:var(--mint);margin:0;cursor:pointer;display:block;opacity:.45;transition:opacity .12s}
+.cell:hover .libCk,.cell.picked .libCk{opacity:1}
+.libMultiOn .cell .libCk{display:block;opacity:1}
 .libSelBar[hidden]{display:none!important}
 .libSelBar{display:inline-flex;align-items:center;gap:6px}
 .libSelBar .dim{font-size:11.5px}

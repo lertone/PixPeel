@@ -651,13 +651,27 @@
   /* ── AI 抠主体（Silueta，ONNX Runtime Web，本地模型） ── */
   const AI = { session: null, loading: null, ready: false, failed: false, ep: '' };
   const aiAsset = (name) => new URL(name, document.baseURI).href;
+  let ortLoading = null;
+  /* 只在第一次用 AI 时才加载 731KB 的 ONNX Runtime，首屏更快 */
+  function loadOrt() {
+    if (typeof ort !== 'undefined') return Promise.resolve();
+    if (ortLoading) return ortLoading;
+    ortLoading = new Promise((res, rej) => {
+      const s = document.createElement('script');
+      s.src = aiAsset('vendor/ort/ort.all.min.js');
+      s.onload = () => res();
+      s.onerror = () => { ortLoading = null; rej(new Error('ONNX Runtime 未加载')); };
+      document.head.appendChild(s);
+    });
+    return ortLoading;
+  }
   async function ensureAI() {
     if (AI.session) return;
     if (AI.loading) return AI.loading;
     AI.loading = (async () => {
       setBusy('正在加载 Silueta 模型（约 44MB）…');
       try {
-        if (typeof ort === 'undefined') throw new Error('ONNX Runtime 未加载');
+        if (typeof ort === 'undefined') await loadOrt();
         const wasm = await fetch(aiAsset('vendor/ort/ort-wasm-simd-threaded.jsep.wasm'));
         if (!wasm.ok) throw new Error('WASM 运行时缺失');
         ort.env.wasm.numThreads = 1; ort.env.wasm.proxy = false;
@@ -757,13 +771,16 @@
         addLayer(part, box, true);
       } else {
         setBusy('正在放大识别小元素…');
-        if (!await aiPickCrop(x, y)) { setStatus('这里没有识别到主体，换个位置'); return; }
+        if (!await aiPickCrop(x, y)) { pickAt(x, y); return; }
       }
       renderElements(); drawOverlay();
       setStatus('AI 已抠出主体');
     } catch (e) {
       console.error(e);
-      setStatus('AI 抠主体失败：' + String(e.message || e).slice(0, 80));
+      const msg = String(e.message || e);
+      /* Silueta 没找到显著主体时退回点选，避免“完全没反应” */
+      if (/found nothing|no mask/i.test(msg)) { pickAt(x, y); return; }
+      setStatus('AI 抠主体失败：' + msg.slice(0, 80));
       PPApp.toast('AI 抠主体不可用，可以先用自动拆分或魔棒');
     } finally { setBusy(null); }
   }

@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.5.0
+
+- **Original image quality**: a single import is no longer squeezed into a 520px collage tile; single images keep up to 3000px and batch imports up to 1800px, so zooming and export stay much closer to the source.
+- **AI always does something**: when Silueta finds no salient subject, it falls back to the wand around the click and explains why; small elements still use the crop-and-zoom pass.
+- **Video model replaced with RVM**: MobileNetV3 fp32 (about 15MB, GPL-3.0) replaces MODNet. Full body and distant shots are more complete, recurrent states keep it temporally stable, and 512 short edge runs about 0.7 s/frame including compositing. 9:16 videos are now fully fitted in the stage.
+- **Video export**: transparent GIF added; PNG sequence, GIF and APNG now report their file size, and the export panel shows the total PNG size.
+- **Unified library storage**: new PNGs go to `PixPeel/PNG` and SVGs to `PixPeel/SVG`; no more timestamp folders. Existing folders are migrated on startup. Multi-select checkboxes are always visible, with a batch-delete bar; the SVG library supports multi-select too.
+- **SVG library preview**: clicking an SVG opens a clean inline preview window instead of the canvas; both the preview and the canvas can pause/resume animations, and the canvas has “Replay animation”. Animation nodes are no longer wrapped in layer groups.
+- **Board stroke row**: the value label has a fixed width and tabular numerals, so the row no longer jitters while dragging the slider.
+- **Web performance**: the 731KB ONNX Runtime is no longer loaded on first paint; it loads the first time AI is used.
+- Version 1.4.1 → 1.5.0.
+
 ## 1.4.1
 
 - **Video matting now opens and imports normally**: fixed the busy overlay covering the stage and blocking “Choose video”; the empty-state text is readable in the light theme again.

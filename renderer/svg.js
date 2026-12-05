@@ -109,7 +109,44 @@ async function svgSaveCodeToLib(text, name) {
   return false;
 }
 
-/* ───────────────────────── SVG 库 ───────────────────────── */
+/* SVG 库里点开先看小窗：内联渲染，动画能播放 / 暂停，不直接进画布 */
+function svgSetPaused(root, paused) {
+  if (!root) return;
+  root.classList.toggle('svgPaused', !!paused);
+  try { paused ? root.pauseAnimations() : root.unpauseAnimations(); } catch (e) { }
+}
+async function svgPreview(rel) {
+  try {
+    const bytes = await api.readLib(rel); if (!bytes) throw new Error('read failed');
+    const svg = svgFromCode(new TextDecoder().decode(bytes));
+    if (!svg) throw new Error('parse');
+    const old = $('#svgPreviewModal'); if (old) old.remove();
+    const m = document.createElement('div');
+    m.id = 'svgPreviewModal';
+    m.innerHTML = `<div class="card svpvCard"><header><span id="svpvName"></span><span class="sp"></span>
+      <button class="btn sm" id="svpvPause">${t('svgPause')}</button>
+      <button class="btn sm" id="svpvEdit">${t('svgEdit')}</button>
+      <button class="btn sm" id="svpvX">${t('close')}</button></header>
+      <div class="svpvStage" id="svpvStage"></div></div>`;
+    document.body.appendChild(m);
+    $('#svpvName').textContent = rel.split('/').pop();
+    const host = $('#svpvStage');
+    const node = document.importNode(svg, true);
+    node.removeAttribute('width'); node.removeAttribute('height');
+    node.setAttribute('class', 'svpvSvg');
+    node.setAttribute('preserveAspectRatio', 'xMidYMid meet');
+    host.appendChild(node);
+    let paused = false;
+    $('#svpvPause').onclick = () => {
+      paused = !paused; svgSetPaused(node, paused);
+      $('#svpvPause').textContent = paused ? t('svgPlay') : t('svgPause');
+    };
+    $('#svpvX').onclick = () => m.classList.remove('on');
+    m.onclick = (e) => { if (e.target === m) m.classList.remove('on'); };
+    $('#svpvEdit').onclick = async () => { m.classList.remove('on'); await SvgCanvas.openRel(rel); };
+    m.classList.add('on');
+  } catch (e) { console.warn('svgPreview', e); toast(t('svgBad')); }
+}
 const SvgLib = (() => {
   async function render() {
     const el = $('#v-svglib');
@@ -125,7 +162,7 @@ const SvgLib = (() => {
         <div class="grid">${items.map(it => `<div class="cell" data-rel="${esc(it.rel)}">
           <div class="im"><img loading="lazy" src="${esc(it.url)}"></div>
           <div class="nm" title="${esc(it.name)}">${esc(it.name)}</div>
-          <div class="bar"><button class="btn sm" data-act="open" title="${t('svgOpenTip')}">${t('svgOpen')}</button>
+          <div class="bar"><button class="btn sm" data-act="open" title="${t('svgEditTip')}">${t('svgEdit')}</button>
           <button class="btn sm" data-act="reveal" title="${t('revealTip')}">${t('reveal')}</button>
           <button class="btn sm danger ico" data-act="del" title="${t('delTip')}" aria-label="${t('del')}">${IC.trash}</button></div></div>`).join('')}</div>`).join('')
         : `<div class="blank"><b>${t('svgLibEmptyT')}</b><span>${t('svgLibEmptyD')}</span></div>`}</div>`;
@@ -137,6 +174,7 @@ const SvgLib = (() => {
       const cell = e.target.closest('.cell'); if (!cell) return;
       const rel = cell.dataset.rel, b = e.target.closest('[data-act]');
       if (b && b.dataset.act === 'reveal') { api.revealLib(rel); return; }
+      if (b && b.dataset.act === 'open') { await SvgCanvas.openRel(rel); showView('svgcanvas'); return; }
       if (b && b.dataset.act === 'del') {
         cell.classList.add('pending');
         let undone = false;
@@ -150,7 +188,7 @@ const SvgLib = (() => {
         });
         return;
       }
-      await SvgCanvas.openRel(rel);
+      await svgPreview(rel);
     };
     if (typeof gridSelectInit === 'function') gridSelectInit(el);
   }
@@ -183,7 +221,7 @@ const SvgLib = (() => {
 const SvgCanvas = (() => {
   const S = {
     name: '', w: 0, h: 0, svg: null, layers: [], sel: null, multi: new Set(),
-    z: 1, x: 0, y: 0, fit: true, mode: null, ov: null, lang: '', bitmap: false
+    z: 1, x: 0, y: 0, fit: true, mode: null, ov: null, lang: '', bitmap: false, paused: false
   };
   let rowTap = { i: -1, t: 0 };
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -334,6 +372,7 @@ const SvgCanvas = (() => {
   /* SMIL 用 setCurrentTime 回到 0；CSS 动画靠重挂载重新开始 */
   function replay() {
     if (!S.svg) return;
+    S.paused = false;
     mount();
     try { S.svg.setCurrentTime(0); } catch (e) { }
     toast(t('svgReplayDone'));
@@ -404,6 +443,7 @@ const SvgCanvas = (() => {
             <button class="btn sm" id="svgPasteCv">${t('svgPasteBtn')}</button>
             <button class="btn sm" id="svNew">${t('svgNew')}</button>
             <button class="btn sm" id="svReplay">${t('svgReplay')}</button>
+            <button class="btn sm" id="svPause">${t('svgPause')}</button>
             <button class="btn sm" id="svgSaveLib">${t('svgSaveLib')}</button>
             <button class="btn sm" id="svgExp">${t('svgExp')}</button>
             <button class="btn sm" id="svgPng">${t('svgPng')}</button>
@@ -420,6 +460,7 @@ const SvgCanvas = (() => {
     svg.setAttribute('class', 'svSvg'); svg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
     st.appendChild(svg);
     S.svg = svg;                       // 指向真正挂在页面上的这份，后面调层级才是对的
+    if (S.paused) svgSetPaused(svg, true);
     /* 覆盖层：画选中框和缩放/旋转手柄 */
     const ov = document.createElementNS(SVGNS, 'svg');
     ov.setAttribute('class', 'svOv'); ov.setAttribute('preserveAspectRatio', 'none');
@@ -441,6 +482,11 @@ const SvgCanvas = (() => {
     );
     $('#svNew').onclick = () => newCanvas();
     $('#svReplay').onclick = () => replay();
+    $('#svPause').onclick = () => {
+      S.paused = !S.paused;
+      svgSetPaused(S.svg, S.paused);
+      const b = $('#svPause'); if (b) b.textContent = S.paused ? t('svgPlay') : t('svgPause');
+    };
     $('#svMatLib').onclick = () => showView('svglib');
     $('#svgSaveLib').onclick = saveToLib;
     $('#svgExp').onclick = exportSvg;
