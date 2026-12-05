@@ -58,30 +58,55 @@ function svgFromCode(code) {
   }
   return svgSanitize(svg);
 }
-function svgCodeDialog(cb) {
-  let m = $('#svgCodeModal');
-  if (!m) {
-    m = document.createElement('div');
-    m.id = 'svgCodeModal';
-    m.innerHTML = `<div class="card"><header><span id="svgCodeTitle"></span><span class="sp"></span><button class="btn sm" id="svgCodeX">${t('close')}</button></header>
+function svgToText(svg) {
+  try { return new XMLSerializer().serializeToString(svg); } catch (e) { return ''; }
+}
+/* 这些节点不属于「图层」：定义、样式、动画指令留在根上，包进 <g> 可能让动画失效 */
+const SVG_NONLAYER = new Set(['defs', 'style', 'title', 'desc', 'metadata', 'script',
+  'animate', 'animatetransform', 'animatemotion', 'set', 'mpath']);
+function svgCodeDialog(cb, onSave) {
+  const old = $('#svgCodeModal'); if (old) old.remove();
+  const m = document.createElement('div');
+  m.id = 'svgCodeModal';
+  m.innerHTML = `<div class="card"><header><span id="svgCodeTitle"></span><span class="sp"></span><button class="btn sm" id="svgCodeX">${t('close')}</button></header>
       <div class="svgCodeBody"><textarea id="svgCodeArea" spellcheck="false" placeholder="&lt;svg viewBox=&quot;0 0 100 100&quot;&gt;…&lt;/svg&gt;"></textarea>
       <div class="tip">${t('svgPasteTip')}</div>
-      <div class="chips" style="justify-content:flex-end"><button class="btn" id="svgCodeCancel">${t('close')}</button><button class="btn primary" id="svgCodeOk">${t('svgPasteOk')}</button></div></div></div>`;
-    document.body.appendChild(m);
-  }
+      <div class="chips" style="justify-content:flex-end"><button class="btn" id="svgCodeCancel">${t('close')}</button><button class="btn" id="svgCodeSave">${t('svgPasteSave')}</button><button class="btn primary" id="svgCodeOk">${t('svgPasteOpen')}</button></div></div></div>`;
+  document.body.appendChild(m);
   const area = $('#svgCodeArea');
   $('#svgCodeTitle').textContent = t('svgPasteTitle');
+  if (!onSave) { const s = $('#svgCodeSave'); if (s) s.hidden = true; }
   const close = () => m.classList.remove('on');
   $('#svgCodeX').onclick = close; $('#svgCodeCancel').onclick = close;
   m.onclick = (e) => { if (e.target === m) close(); };
   m.onkeydown = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
+  const take = () => {
+    const code = area.value;
+    const svg = svgFromCode(code);
+    if (!svg) { toast(t('svgPasteBad')); return null; }
+    return { svg, code, text: svgToText(svg) };
+  };
+  $('#svgCodeSave').onclick = () => {
+    const r = take(); if (!r) return;
+    close(); if (onSave) onSave(r.svg, r.code, r.text);
+  };
   $('#svgCodeOk').onclick = () => {
-    const svg = svgFromCode(area.value);
-    if (!svg) { toast(t('svgPasteBad')); return; }
-    close(); cb(svg);
+    const r = take(); if (!r) return;
+    close(); cb(r.svg, r.code);
   };
   m.classList.add('on');
   setTimeout(() => area.focus(), 0);
+}
+/* 把一段 SVG 代码直接存进 SVG 库，不经过画布 */
+async function svgSaveCodeToLib(text, name) {
+  try {
+    const data = new TextEncoder().encode(text || '');
+    const nm = String(name || 'pasted').replace(/\.svg$/i, '');
+    const r = await api.saveSvg({ name: nm, data, group: '' });
+    if (r && r.ok) { toast(t('svgSavedLib')); return true; }
+    toast(t('saveFail'));
+  } catch (e) { console.warn('svgSaveCodeToLib', e); toast(t('saveFail')); }
+  return false;
 }
 
 /* ───────────────────────── SVG 库 ───────────────────────── */
@@ -144,12 +169,12 @@ const SvgLib = (() => {
       if (r && r.ok) { toast(t('svgImported')); render(); } else toast(t('saveFail'));
     } catch (e) { console.error('SvgLib.importFile', e); toast(t('svgBad')); }
   }
-  /* 粘贴代码：直接解析成 SVG 画布，可含 SMIL / CSS 动画 */
+  /* 粘贴代码：既可以打开到画布，也可以直接存进 SVG 库 */
   function paste() {
-    svgCodeDialog((svg) => {
-      SvgCanvas.openSvg(svg, 'pasted.svg');
-      showView('svgcanvas');
-    });
+    svgCodeDialog(
+      (svg) => { SvgCanvas.openSvg(svg, 'pasted.svg'); showView('svgcanvas'); },
+      async (svg, code, text) => { if (await svgSaveCodeToLib(text, 'pasted.svg')) render(); }
+    );
   }
   return { render, importFile, pick, paste };
 })();
@@ -197,7 +222,7 @@ const SvgCanvas = (() => {
     S.w = Math.max(1, Math.round(sz.w)); S.h = Math.max(1, Math.round(sz.h));
     if (!svg.getAttribute('viewBox')) svg.setAttribute('viewBox', `0 0 ${S.w} ${S.h}`);
     svg.setAttribute('width', S.w); svg.setAttribute('height', S.h);
-    const skip = new Set(['defs', 'title', 'desc', 'style', 'metadata', 'script']);
+    const skip = SVG_NONLAYER;
     const kids = [...svg.childNodes].filter(n => n.nodeType === 1 && !skip.has(n.nodeName.toLowerCase()));
     S.layers = [];
     for (const k of kids) {
@@ -225,6 +250,96 @@ const SvgCanvas = (() => {
       openSvg(parse(txt), f.name);
       showView('svgcanvas');
     } catch (e) { console.error('SvgCanvas.openFile', e); toast(t('svgBad')); }
+  }
+
+  /* ───────── 素材 / 新建 / 混合多个 SVG ───────── */
+  let assetSeq = 0;
+  function blankRoot() {
+    const svg = document.createElementNS(SVGNS, 'svg');
+    svg.setAttribute('xmlns', SVGNS);
+    svg.setAttribute('viewBox', '0 0 1080 1080');
+    S.svg = svg; S.name = 'untitled.svg'; S.w = 1080; S.h = 1080;
+    S.bitmap = false; S.layers = []; S.sel = null; S.multi.clear(); S.fit = true;
+  }
+  function newCanvas() {
+    blankRoot();
+    mount();
+    toast(t('svgNewDone'));
+  }
+  async function loadMats() {
+    const el = $('#svMatList'); if (!el) return;
+    try {
+      const list = await api.listSvg();
+      if (!list.length) { el.innerHTML = `<div class="tip">${t('svMatsEmpty')}</div>`; return; }
+      el.innerHTML = list.map(it => `<button class="sv-mat" data-rel="${esc(it.rel)}" title="${esc(it.name)}">
+        <span class="im"><img loading="lazy" src="${esc(it.url)}"></span><b>${esc(it.name)}</b></button>`).join('');
+      el.onclick = (e) => { const b = e.target.closest('.sv-mat'); if (b) addAsset(b.dataset.rel); };
+    } catch (e) { el.innerHTML = `<div class="tip">${t('svMatsEmpty')}</div>`; }
+  }
+  /* 多个 SVG 混在一个画布时，id / 渐变 / 动画引用会互相覆盖，先加前缀 */
+  function nsIds(svg, prefix) {
+    const map = new Map();
+    svg.querySelectorAll('[id]').forEach(n => {
+      const o = n.getAttribute('id'); if (!o || map.has(o)) return;
+      const nw = prefix + o; map.set(o, nw); n.setAttribute('id', nw);
+    });
+    if (!map.size) return;
+    const escRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    svg.querySelectorAll('*').forEach(n => {
+      for (const a of [...n.attributes]) {
+        const nm = a.name.toLowerCase(), v = a.value;
+        if (!v) continue;
+        let nv = v;
+        if (nm === 'begin' || nm === 'end') {
+          for (const [o, nw] of map) nv = nv.replace(new RegExp('\\b' + escRe(o) + '\\b', 'g'), nw);
+        } else if (v.includes('#')) {
+          for (const [o, nw] of map) nv = nv.split('#' + o).join('#' + nw);
+        }
+        if (nv !== v) n.setAttribute(a.name, nv);
+      }
+    });
+    svg.querySelectorAll('style').forEach(st => {
+      let txt = st.textContent;
+      for (const [o, nw] of map) txt = txt.split('#' + o).join('#' + nw);
+      st.textContent = txt;
+    });
+  }
+  async function addAsset(rel) {
+    try {
+      const bytes = await api.readLib(rel); if (!bytes) throw new Error('read failed');
+      const svg = parse(new TextDecoder().decode(bytes));
+      if (!S.svg) blankRoot();
+      nsIds(svg, 'a' + (++assetSeq) + '_');
+      S.bitmap = S.bitmap || !!svg.querySelector('image');
+      const sz = sizeOf(svg);
+      const ox = Math.round((S.w - sz.w) / 2), oy = Math.round((S.h - sz.h) / 2);
+      const doc = S.svg.ownerDocument;
+      for (const n of [...svg.childNodes]) {
+        if (n.nodeType !== 1) continue;
+        const tag = n.nodeName.toLowerCase();
+        if (tag === 'script') continue;
+        if (SVG_NONLAYER.has(tag)) { S.svg.appendChild(doc.importNode(n, true)); continue; }
+        const g = doc.createElementNS(SVGNS, 'g'); g.setAttribute('data-sg', '');
+        g.appendChild(doc.importNode(n, true));
+        S.svg.appendChild(g);
+        S.layers.push({
+          g, el: g.firstElementChild, name: n.id || n.getAttribute('data-name') || n.nodeName,
+          x: ox, y: oy, s: 1, sx: 1, sy: 1, r: 0, op: 1, vis: true, bb: null, tint: '#52e3bd', tintOn: false
+        });
+      }
+      mount();
+      toast(t('svgAdded', { n: S.layers.length }));
+    } catch (e) { console.warn('SvgCanvas.addAsset', e); toast(t('svgBad')); }
+  }
+  /* SMIL 用 setCurrentTime 回到 0；CSS 动画靠重挂载重新开始 */
+  function replay() {
+    if (!S.svg) return;
+    mount();
+    try { S.svg.setCurrentTime(0); } catch (e) { }
+    toast(t('svgReplayDone'));
+  }
+  function refresh() {
+    if (S.svg) mount(); else emptyState($('#v-svgcanvas'));
   }
 
   /* 变换：绕「图层自身内容的中心」旋转缩放，而不是绕画布原点。
@@ -269,10 +384,15 @@ const SvgCanvas = (() => {
 
   function mount() {
     const host = $('#v-svgcanvas');
+    S.lang = I18N.lang;
     /* 还没打开过 SVG：显示空状态，不要去 importNode(null) */
     if (!S.svg) { emptyState(host); return; }
     host.innerHTML = `<div class="sv">
       <aside class="sv-side">
+        <div class="sv-mats">
+          <div class="sv-h"><b>${t('svMats')}</b><span class="sp"></span><button class="btn sm" id="svMatLib">${t('svgLibTitle')}</button></div>
+          <div class="sv-matList" id="svMatList"><div class="tip">${t('libLoading')}</div></div>
+        </div>
         <div class="sv-h"><b>${t('svgLayers')}</b><span class="sp"></span><span class="dim" id="svCount"></span></div>
         <div class="sv-list" id="svList"></div>
         <div class="sv-prop" id="svProp"></div>
@@ -282,6 +402,8 @@ const SvgCanvas = (() => {
           <div class="sv-g"><span>${t('svgFile')}</span><b id="svgName"></b></div>
           <div class="sv-g"><button class="btn sm" id="svgImp">${t('svgImpBtn')}</button>
             <button class="btn sm" id="svgPasteCv">${t('svgPasteBtn')}</button>
+            <button class="btn sm" id="svNew">${t('svgNew')}</button>
+            <button class="btn sm" id="svReplay">${t('svgReplay')}</button>
             <button class="btn sm" id="svgSaveLib">${t('svgSaveLib')}</button>
             <button class="btn sm" id="svgExp">${t('svgExp')}</button>
             <button class="btn sm" id="svgPng">${t('svgPng')}</button>
@@ -313,7 +435,13 @@ const SvgCanvas = (() => {
     $('#svgName').textContent = S.name + '  ' + S.w + '×' + S.h + (S.bitmap ? '  · ' + t('svgBitmapTag') : '  · ' + t('svgVectorTag'));
     $('#svgName').title = S.bitmap ? t('svgBitmapNote') : '';
     $('#svgImp').onclick = () => SvgLib.pick();
-    $('#svgPasteCv').onclick = () => svgCodeDialog((svg) => openSvg(svg, 'pasted.svg'));
+    $('#svgPasteCv').onclick = () => svgCodeDialog(
+      (svg) => openSvg(svg, 'pasted.svg'),
+      async (svg, code, text) => { if (await svgSaveCodeToLib(text, 'pasted.svg')) loadMats(); }
+    );
+    $('#svNew').onclick = () => newCanvas();
+    $('#svReplay').onclick = () => replay();
+    $('#svMatLib').onclick = () => showView('svglib');
     $('#svgSaveLib').onclick = saveToLib;
     $('#svgExp').onclick = exportSvg;
     $('#svgPng').onclick = exportPng;
@@ -328,6 +456,7 @@ const SvgCanvas = (() => {
     st.addEventListener('pointercancel', onUp);
     st.addEventListener('contextmenu', (e) => e.preventDefault());
     list(); applyView(); fit();
+    loadMats();
     /* 排版完成后再量一次各层的包围盒（getBBox 排版前不准，旋转中心会算错） */
     requestAnimationFrame(() => {
       S.layers.forEach(L => { L.bb = null; apply(L); });
@@ -339,12 +468,17 @@ const SvgCanvas = (() => {
   function emptyState(host) {
     host.innerHTML = `<div class="page"><div class="tip">${t('svgNoFile')}</div>
       <div style="margin-top:14px;display:flex;gap:8px;justify-content:center;flex-wrap:wrap">
+        <button class="btn" id="svgEmptyNew">${t('svgNew')}</button>
         <button class="btn" id="svgEmptyImp">${t('svgImpBtn')}</button>
         <button class="btn" id="svgEmptyPaste">${t('svgPasteBtn')}</button>
         <button class="btn" id="svgEmptyLib">${t('svgLibTitle')}</button>
       </div></div>`;
+    const bn = $('#svgEmptyNew'); if (bn) bn.onclick = () => newCanvas();
     const b1 = $('#svgEmptyImp'); if (b1) b1.onclick = () => SvgLib.pick();
-    const bp = $('#svgEmptyPaste'); if (bp) bp.onclick = () => svgCodeDialog((svg) => openSvg(svg, 'pasted.svg'));
+    const bp = $('#svgEmptyPaste'); if (bp) bp.onclick = () => svgCodeDialog(
+      (svg) => openSvg(svg, 'pasted.svg'),
+      async (svg, code, text) => { if (await svgSaveCodeToLib(text, 'pasted.svg')) loadMats(); }
+    );
     const b2 = $('#svgEmptyLib'); if (b2) b2.onclick = () => showView('svglib');
   }
 
@@ -759,5 +893,5 @@ const SvgCanvas = (() => {
       drawOverlay();
     }
   }, true);
-  return { enter, openSvg, openRel, openFile, state: S, list, mount, apply, prop, drawOverlay };
+  return { enter, refresh, openSvg, openRel, openFile, newCanvas, replay, state: S, list, mount, apply, prop, drawOverlay };
 })();

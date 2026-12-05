@@ -78,6 +78,12 @@ function applyLang() {
     if (relabelLayers()) { segList(); segRender(); }
   }
   if (typeof applyRail === 'function') applyRail();
+  /* 已经挂载过的页面不会自动更新文案：视频页和 SVG 画布需要重建一次 */
+  if (prev && prev !== I18N.lang) {
+    if (typeof VideoMat !== 'undefined' && VideoMat.state && VideoMat.state.mounted) VideoMat.refresh();
+    if (typeof SvgCanvas !== 'undefined' && SvgCanvas.state && SvgCanvas.state.svg) SvgCanvas.refresh();
+    if (typeof SvgLib !== 'undefined' && $('#v-svglib').classList.contains('on')) SvgLib.render();
+  }
 }
 const darkMQ = window.matchMedia('(prefers-color-scheme: dark)');
 function applyTheme() {

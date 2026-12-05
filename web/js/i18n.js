@@ -274,6 +274,7 @@
     'Silueta 已就绪，点画面里的主体': 'Silueta ready. Click a subject in the image',
     '模型已就绪，点画布上的元素试试': 'Model ready. Click an element on the canvas',
     'AI 正在识别主体…': 'AI is finding the subject…',
+    '正在放大识别小元素…': 'Zooming in on the small element…',
     '这里没有识别到主体，换个位置': 'No subject found here — try another spot',
     'AI 已抠出主体': 'AI lifted the subject',
     'AI 没有找到有效区域': 'AI found no valid region',

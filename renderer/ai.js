@@ -155,15 +155,63 @@ const AISubject = (() => {
     if (typeof segParams === 'function') segParams();
   }
 
-  /** 点画面里的主体：只取包含该点的那一个连通块 */
+  /* 整图 320×320 会把小图标、小按钮压没。点不到连通块（或点到一大片背景）时，
+     围绕点击位置裁一块原图放大再跑一次模型，让小元素在裁剪图里变成主体。 */
+  async function pickByCrop(tile, x, y) {
+    const w = tile.src.w, h = tile.src.h;
+    if (!w || !h) return null;
+    const base = Math.min(w, h);
+    const sizes = [Math.round(base * 0.3), Math.round(base * 0.16), Math.round(base * 0.09)]
+      .map(s => Math.max(48, Math.min(s, Math.min(w, h))));
+    for (const side of [...new Set(sizes)]) {
+      if (side < 24) continue;
+      const cx = Math.max(side / 2, Math.min(w - side / 2, x + 0.5));
+      const cy = Math.max(side / 2, Math.min(h - side / 2, y + 0.5));
+      const sx = Math.round(cx - side / 2), sy = Math.round(cy - side / 2);
+      const cv = document.createElement('canvas'); cv.width = side; cv.height = side;
+      const g = cv.getContext('2d', { willReadFrequently: true });
+      g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
+      g.drawImage(tile.src.cv, sx, sy, side, side, 0, 0, side, side);
+      const r = await run({ cv, w: side, h: side });
+      const cc = segCC(r.full, side, side);
+      const lx = Math.round(x - sx), ly = Math.round(y - sy);
+      const q = cc.lab[ly * side + lx];
+      const cp = q ? cc.comps[q] : null;
+      if (!cp || cp.area < Math.max(8, side * side * 0.0004)) continue;
+      const out = new Uint8Array(w * h);
+      for (let yy = 0; yy < side; yy++) {
+        const row = (sy + yy) * w + sx;
+        for (let xx = 0; xx < side; xx++) if (cc.lab[yy * side + xx] === q) out[row + xx] = 1;
+      }
+      return out;
+    }
+    return null;
+  }
+
+  /** 点画面里的主体：只取包含该点的那一个连通块；点不到就裁剪放大再试 */
   async function pickAt(x, y) {
     try {
       const c = await maskForCurrent();
       const i = Math.max(0, Math.min(c.w * c.h - 1, y * c.w + x));
       const q = c.cc.lab[i];
-      if (!q || !c.comps.some(cp => cp.q === q)) { toast(t('aiNoSubject')); return false; }
-      applyComp(c, q);
-      return true;
+      const cp = q ? c.comps.find(v => v.q === q) : null;
+      /* 点到的块太大（大概率是背景）也走放大识别，避免小元素被背景吞掉 */
+      if (cp && cp.area <= c.w * c.h * 0.85) {
+        applyComp(c, q);
+        return true;
+      }
+      segBusy(t('aiZoom'));
+      await _yield();
+      const mask = await pickByCrop(segCurTile(), x, y);
+      segBusy('');
+      if (mask) {
+        segApply(mask);
+        segList(); segRender();
+        if (typeof segParams === 'function') segParams();
+        return true;
+      }
+      toast(t('aiNoSubject'));
+      return false;
     } catch (e) {
       A.lastError = String(e && e.message || e);
       segBusy('');

@@ -672,13 +672,13 @@
     })();
     return AI.loading;
   }
-  function aiTensor() {
+  function aiTensor(srcCv) {
     const SZ = 320, mean = [0.485, 0.456, 0.406], std = [0.229, 0.224, 0.225];
     const c = document.createElement('canvas'); c.width = SZ; c.height = SZ;
     const g = c.getContext('2d', { willReadFrequently: true });
     g.fillStyle = '#000'; g.fillRect(0, 0, SZ, SZ);
     g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
-    g.drawImage(S.img.cv, 0, 0, SZ, SZ);
+    g.drawImage(srcCv || S.img.cv, 0, 0, SZ, SZ);
     const d = g.getImageData(0, 0, SZ, SZ).data, n = SZ * SZ, inp = new Float32Array(n * 3);
     for (let i = 0; i < n; i++) {
       const j = i * 4;
@@ -688,38 +688,77 @@
     }
     return new ort.Tensor('float32', inp, [1, 3, SZ, SZ]);
   }
+  async function aiMaskOf(cv, w, h) {
+    const out = await AI.session.run({ 'input.1': aiTensor(cv) });
+    const t = out['1959'] || out[Object.keys(out)[0]];
+    const n = 320 * 320; let mn = 1, mx = 0;
+    for (let i = 0; i < n; i++) { const v = t.data[i]; if (v < mn) mn = v; if (v > mx) mx = v; }
+    const range = Math.max(1e-6, mx - mn);
+    const mc = document.createElement('canvas'); mc.width = 320; mc.height = 320;
+    const mg = mc.getContext('2d'), im = mg.createImageData(320, 320);
+    for (let i = 0; i < n; i++) {
+      const a = Math.max(0, Math.min(255, Math.round((t.data[i] - mn) / range * 255)));
+      const j = i * 4; im.data[j] = im.data[j + 1] = im.data[j + 2] = 255; im.data[j + 3] = a;
+    }
+    mg.putImageData(im, 0, 0);
+    const oc = document.createElement('canvas'); oc.width = w; oc.height = h;
+    const og = oc.getContext('2d', { willReadFrequently: true });
+    og.imageSmoothingEnabled = true; og.imageSmoothingQuality = 'high';
+    og.drawImage(mc, 0, 0, w, h);
+    const od = og.getImageData(0, 0, w, h).data;
+    const mask = new Uint8Array(w * h);
+    for (let i = 0; i < mask.length; i++) mask[i] = od[i * 4 + 3] >= 128 ? 1 : 0;
+    return mask;
+  }
+  /* 小元素在整图 320×320 里会被压没：点不到时围绕点击位置裁一块放大再识别 */
+  async function aiPickCrop(x, y) {
+    const w = S.img.w, h = S.img.h, base = Math.min(w, h);
+    const sizes = [0.3, 0.16, 0.09].map(k => Math.max(48, Math.min(Math.round(base * k), base)));
+    for (const side of [...new Set(sizes)]) {
+      const cx = Math.max(side / 2, Math.min(w - side / 2, x + 0.5));
+      const cy = Math.max(side / 2, Math.min(h - side / 2, y + 0.5));
+      const sx = Math.round(cx - side / 2), sy = Math.round(cy - side / 2);
+      const cv = document.createElement('canvas'); cv.width = side; cv.height = side;
+      const g = cv.getContext('2d', { willReadFrequently: true });
+      g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
+      g.drawImage(S.img.cv, sx, sy, side, side, 0, 0, side, side);
+      const cm = await aiMaskOf(cv, side, side);
+      const lc = cc(cm, side, side);
+      const q = lc.label[Math.round(y - sy) * side + Math.round(x - sx)];
+      if (!q) continue;
+      const cp = lc.comps[q];
+      if (!cp || cp.area < Math.max(8, side * side * 0.0004)) continue;
+      const part = new Uint8Array(w * h);
+      for (let yy = 0; yy < side; yy++) {
+        const row = (sy + yy) * w + sx;
+        for (let xx = 0; xx < side; xx++) if (lc.label[yy * side + xx] === q) part[row + xx] = 1;
+      }
+      const box = bboxOf(part, w, h);
+      if (!box || box.area < 30) continue;
+      addLayer(part, box, true);
+      return true;
+    }
+    return false;
+  }
   async function aiPick(x, y) {
     if (!S.img) return;
     try {
       await ensureAI();
       setBusy('AI 正在识别主体…');
-      const out = await AI.session.run({ 'input.1': aiTensor() });
-      const t = out['1959'] || out[Object.keys(out)[0]];
-      const n = 320 * 320; let mn = 1, mx = 0;
-      for (let i = 0; i < n; i++) { const v = t.data[i]; if (v < mn) mn = v; if (v > mx) mx = v; }
-      const range = Math.max(1e-6, mx - mn);
-      const mc = document.createElement('canvas'); mc.width = 320; mc.height = 320;
-      const mg = mc.getContext('2d'), im = mg.createImageData(320, 320);
-      for (let i = 0; i < n; i++) {
-        const a = Math.max(0, Math.min(255, Math.round((t.data[i] - mn) / range * 255)));
-        const j = i * 4; im.data[j] = im.data[j + 1] = im.data[j + 2] = 255; im.data[j + 3] = a;
-      }
-      mg.putImageData(im, 0, 0);
-      const oc = document.createElement('canvas'); oc.width = S.img.w; oc.height = S.img.h;
-      const og = oc.getContext('2d', { willReadFrequently: true });
-      og.imageSmoothingEnabled = true; og.imageSmoothingQuality = 'high';
-      og.drawImage(mc, 0, 0, S.img.w, S.img.h);
-      const od = og.getImageData(0, 0, S.img.w, S.img.h).data;
-      const mask = new Uint8Array(S.img.w * S.img.h);
-      for (let i = 0; i < mask.length; i++) mask[i] = od[i * 4 + 3] >= 128 ? 1 : 0;
+      const mask = await aiMaskOf(null, S.img.w, S.img.h);
       const labels = cc(mask, S.img.w, S.img.h);
       const q = labels.label[y * S.img.w + x];
-      if (!q) { setStatus('这里没有识别到主体，换个位置'); return; }
-      const part = new Uint8Array(mask.length);
-      for (let i = 0; i < mask.length; i++) if (labels.label[i] === q) part[i] = 1;
-      const box = bboxOf(part, S.img.w, S.img.h);
-      if (!box || box.area < 30) { setStatus('AI 没有找到有效区域'); return; }
-      addLayer(part, box, true);
+      const cp = q ? labels.comps[q] : null;
+      if (cp && cp.area <= S.img.w * S.img.h * 0.85) {
+        const part = new Uint8Array(mask.length);
+        for (let i = 0; i < mask.length; i++) if (labels.label[i] === q) part[i] = 1;
+        const box = bboxOf(part, S.img.w, S.img.h);
+        if (!box || box.area < 30) { setStatus('AI 没有找到有效区域'); return; }
+        addLayer(part, box, true);
+      } else {
+        setBusy('正在放大识别小元素…');
+        if (!await aiPickCrop(x, y)) { setStatus('这里没有识别到主体，换个位置'); return; }
+      }
       renderElements(); drawOverlay();
       setStatus('AI 已抠出主体');
     } catch (e) {

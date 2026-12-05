@@ -87,6 +87,16 @@ const VideoMat = (() => {
     syncUi();
   }
 
+  /* 切语言时重建页面文案；视频和已处理帧都保留 */
+  function refresh() {
+    if (!V.mounted) { enter(); return; }
+    mount();
+    if (V.frames.length && V.previews[V.previewIdx]) showPreview(V.previewIdx);
+    else if (V.video) drawOriginal();
+    if (V.busy) busy(true, t('vidBusyWork'));
+    syncUi();
+  }
+
   function mount() {
     const host = $('#v-video'); if (!host) return;
     host.innerHTML = html();
@@ -428,5 +438,5 @@ const VideoMat = (() => {
     } catch (e) { console.warn(e); toast(t('vidExportFail')); }
   }
 
-  return { enter, loadFile, loadBlob: (b, n) => { const f = new File([b], n || 'video.mp4', { type: b.type || 'video/mp4' }); return loadFile(f); }, state: V };
+  return { enter, refresh, loadFile, loadBlob: (b, n) => { const f = new File([b], n || 'video.mp4', { type: b.type || 'video/mp4' }); return loadFile(f); }, state: V };
 })();

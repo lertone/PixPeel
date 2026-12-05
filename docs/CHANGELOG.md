@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.4.1
+
+- **Video matting now opens and imports normally**: fixed the busy overlay covering the stage and blocking “Choose video”; the empty-state text is readable in the light theme again.
+- **AI subject supports small elements**: when the full-image pass misses, it crops around the click and runs the model again, so small icons and buttons can be picked again. The web app got the same fix.
+- **Board vector shapes are intact**: fixed the shape palette buttons being forced to 300px wide by a floating-panel rule.
+- **SVG code can be saved directly**: the paste dialog now has “Save to SVG library” as well as “Open in canvas”.
+- **Better SVG canvas**: a new SVG asset rail on the left, blank-canvas creation, mixing multiple SVGs (including SMIL / CSS animations) in one canvas, and a “Replay animation” button. Animation nodes are no longer wrapped in layer groups.
+- **English completed**: video matting, the SVG code dialog and the SVG canvas now switch language immediately.
+- Version 1.4.0 → 1.4.1.
+
 ## 1.4.0
 
 Local video matting, plus the 1.3.1 static cutout / shape / SVG work synced to the web app and website.

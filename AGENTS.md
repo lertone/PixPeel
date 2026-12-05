@@ -125,6 +125,14 @@ v1.3.1 把原来的 SlimSAM「AI 点选」整个换掉了：不再有选中点 /
 - 导出：PNG 序列用 `fflate.zipSync`（store 模式，不压缩）；APNG 用 `UPNG.encode` + `pako`，只对 ≤72 帧且 ≤500k 像素开放，避免内存爆炸。模型 / 库都内置，不联网。
 - 取消：`V.cancel` 只在下一次循环检查，不能打断当前推理；已处理的帧保留，按钮仍可导出。
 
+### 1.4.1 修复要点
+
+- **视频页忙碌遮罩**：`.vidBusy` 用 `display:grid`，必须保留 `.vidBusy[hidden]{display:none!important}`，否则遮罩一直盖在舞台上，导入按钮点不动。
+- **AI 小元素**：`AISubject.pickAt()` 整图点不到（或点到的块 >85% 画面）时走 `pickByCrop()`，按 30% / 16% / 9% 短边裁三档，围绕点击位置放大到 320 再跑 Silueta，把结果映射回原图。网页版 `web/js/extract.js` 的 `aiPickCrop()` 是同一套。
+- **画板形状面板**：浮层选择器必须写 `.bd-tx.bd-shape`，不能写 `.bd-shape`，否则左侧 7 个形状按钮都会被设成 300px 宽。
+- **SVG 代码**：`svgCodeDialog(cb, onSave)` 有「在画布打开」和「存入 SVG 库」两个动作；保存走 `svgSaveCodeToLib()`，名字会自动去掉重复的 `.svg`。
+- **SVG 画布**：左侧 `sv-mats` 列 SVG 库素材，点击 `addAsset(rel)` 把整份 SVG 的顶层节点加进当前画布；`SVG_NONLAYER` 里的 `animate / animateTransform / defs / style` 必须留在根上，不能包进 `g[data-sg]`，否则动画会失效。多份 SVG 用 `nsIds()` 加 id 前缀，避免渐变 / 动画引用互相覆盖。`S.lang` 在 `mount()` 里更新，切语言时 `enter()` 会重新挂载。
+
 ### 抠图增强（v1.2.0）
 
 - **拆出一块**：`SEG.mode='split'`。`segApply` 把「选区 ∩ 当前层」变成独立元素，原层只保留剩下的部分（全被拿走就删掉）。新层名是「{原层} 拆出」。
