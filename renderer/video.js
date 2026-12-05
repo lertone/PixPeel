@@ -181,7 +181,7 @@ const VideoMat = (() => {
     if (apng) apng.disabled = !(V.rawFrames && V.rawFrames.length) || V.busy;
     const empty = $('#vidEmpty'); if (empty) empty.style.display = V.video ? 'none' : '';
     const time = $('#vidTime');
-    if (time) time.textContent = V.frames.length ? `${V.frames.length} 帧 · ${fmt(V.frames.length / (V.outFps || 15))}` : `0:00 / ${fmt(V.duration)}`;
+    if (time) time.textContent = V.frames.length ? t('vidFramesShort', { n: V.frames.length, t: fmt(V.frames.length / (V.outFps || 15)) }) : `0:00 / ${fmt(V.duration)}`;
   }
 
   function fmt(t) {
