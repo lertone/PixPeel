@@ -1,5 +1,5 @@
 /* PixPeel 网页版：拆元素
- * 自动拆 / 点选 / 魔棒 / AI 点选（SlimSAM），全部在浏览器里完成。 */
+ * 自动拆 / 点选 / 魔棒 / AI 抠主体（Silueta），全部在浏览器里完成。 */
 (function () {
   const $ = (id) => document.getElementById(id);
   const MAX_SIDE = window.matchMedia('(max-width:900px)').matches ? 1400 : 1800;
@@ -14,7 +14,7 @@
   let canvas, ctx, over, octx, drop, empty, wrap, statusEl, busyEl, busyText, fileInput, listEl, mobileEl;
   let countEl, sheetCount, saveSelBtn, downloadSelBtn;
 
-  const AI = { worker: null, ready: false, embedded: false, pending: null, expect: null, loading: false };
+
 
   function cacheDom() {
     canvas = $('exCanvas'); ctx = canvas && canvas.getContext('2d', { willReadFrequently: true });
@@ -492,7 +492,7 @@
     S.zoomFactor = 1; S.layers = []; S.seq = 1;
     empty.hidden = true; wrap.hidden = false;
     drawStage();
-    if (AI.ready) AI.embedded = false;
+
     renderElements();
     setStatus('已载入，正在拆分…');
     runSplit();
@@ -648,139 +648,84 @@
     a.click();
   }
 
-  /* ── AI（SlimSAM，可选） ── */
-  function aiWorker() {
-    if (AI.worker) return AI.worker;
-    const modelBase = new URL('models/', document.baseURI).href;
-    const code = `
-      let model, proc, raw, emb, RI;
-      const ID = 'slimsam';
-      const LOCAL = ${JSON.stringify(modelBase)};
-      const post = (m, tr) => self.postMessage(m, tr || []);
-      self.onmessage = async e => {
-        const m = e.data;
-        try {
-          if (m.t === 'init') {
-            let T = null;
-            post({ t: 'status', msg: 'loading lib' });
-            for (const u of [
-              'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.0.2/+esm',
-              'https://fastly.jsdelivr.net/npm/@huggingface/transformers@3.0.2/+esm',
-              'https://unpkg.com/@huggingface/transformers@3.0.2/+esm'
-            ]) { try { T = await import(u); break; } catch (x) {} }
-            if (!T) throw new Error('transformers.js failed');
-            T.env.allowLocalModels = true;
-            T.env.allowRemoteModels = false;
-            T.env.localModelPath = LOCAL;
-            RI = T.RawImage;
-            const cb = p => { if (p && p.total) post({ t: 'progress', loaded: p.loaded, total: p.total, file: p.file }); };
-            post({ t: 'status', msg: 'loading model' });
-            model = await T.SamModel.from_pretrained(ID, { dtype: 'q8', progress_callback: cb });
-            proc = await T.AutoProcessor.from_pretrained(ID);
-            post({ t: 'ready' });
-          } else if (m.t === 'embed') {
-            raw = await RI.fromBlob(m.blob);
-            const inp = await proc(raw);
-            emb = await model.get_image_embeddings(inp);
-            post({ t: 'embedded' });
-          } else if (m.t === 'click') {
-            const inputs = await proc(raw, { input_points: [[m.pts]] });
-            const out = await model({ ...emb, ...inputs });
-            const masks = await proc.post_process_masks(out.pred_masks, inputs.original_sizes, inputs.reshaped_input_sizes);
-            const t0 = masks[0], d = t0.dims, H = d[d.length - 2], W = d[d.length - 1];
-            const scores = out.iou_scores.data;
-            let bi = 0;
-            for (let i = 1; i < scores.length; i++) if (scores[i] > scores[bi]) bi = i;
-            const mask = new Uint8Array(W * H);
-            const off = bi * W * H;
-            for (let i = 0; i < W * H; i++) mask[i] = t0.data[off + i] ? 1 : 0;
-            post({ t: 'mask', m: mask, W, H }, [mask.buffer]);
-          }
-        } catch (err) {
-          post({ t: 'err', msg: String(err && err.message || err) });
-        }
-      };`;
-    const worker = new Worker(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })));
-    worker.onmessage = (event) => {
-      const m = event.data;
-      if (m.t === 'status') { setAiStatus('正在加载 AI 模型…'); return; }
-      if (m.t === 'progress') {
-        const pct = Math.min(99, Math.round(m.loaded / m.total * 100));
-        const fill = $('exAiFill'); if (fill) fill.style.width = pct + '%';
-        setAiStatus('模型下载中 ' + pct + '%');
-        return;
-      }
-      if (m.t === 'ready') {
-        AI.ready = true;
-        const fill = $('exAiFill'); if (fill) fill.style.width = '100%';
-        setAiStatus('模型已就绪，点画布上的元素试试');
-        const btn = $('exAiLoad'); if (btn) { btn.textContent = 'SlimSAM 已就绪'; btn.disabled = true; }
-        if (AI.pending && AI.pending.expect === 'ready') { const r = AI.pending; AI.pending = null; r.resolve(m); }
-        return;
-      }
-      if (m.t === 'embedded') {
-        AI.embedded = true;
-        if (AI.pending && AI.pending.expect === 'embedded') { const r = AI.pending; AI.pending = null; r.resolve(m); }
-        return;
-      }
-      if (m.t === 'mask') {
-        if (AI.pending && AI.pending.expect === 'mask') { const r = AI.pending; AI.pending = null; r.resolve(m); }
-        return;
-      }
-      if (m.t === 'err') {
-        if (AI.pending) { const r = AI.pending; AI.pending = null; r.reject(new Error(m.msg)); }
-        setAiStatus('AI 不可用：' + String(m.msg).slice(0, 70));
-      }
-    };
-    AI.worker = worker;
-    return worker;
-  }
-
-  function aiCall(message, expect, transfer) {
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        if (AI.pending && AI.pending.expect === expect) { AI.pending = null; reject(new Error('timeout')); }
-      }, 10 * 60 * 1000);
-      AI.pending = {
-        expect,
-        resolve: (v) => { clearTimeout(timer); resolve(v); },
-        reject: (e) => { clearTimeout(timer); reject(e); }
-      };
-      aiWorker();
-      AI.worker.postMessage(message, transfer || []);
-    });
-  }
-
+  /* ── AI 抠主体（Silueta，ONNX Runtime Web，本地模型） ── */
+  const AI = { session: null, loading: null, ready: false, failed: false, ep: '' };
+  const aiAsset = (name) => new URL(name, document.baseURI).href;
   async function ensureAI() {
-    if (AI.ready) return;
-    if (AI.loading) throw new Error('模型正在加载');
-    AI.loading = true;
-    setBusy('正在加载 AI 模型…');
-    try { await aiCall({ t: 'init' }, 'ready'); }
-    finally { AI.loading = false; setBusy(null); }
+    if (AI.session) return;
+    if (AI.loading) return AI.loading;
+    AI.loading = (async () => {
+      setBusy('正在加载 Silueta 模型（约 44MB）…');
+      try {
+        if (typeof ort === 'undefined') throw new Error('ONNX Runtime 未加载');
+        const wasm = await fetch(aiAsset('vendor/ort/ort-wasm-simd-threaded.jsep.wasm'));
+        if (!wasm.ok) throw new Error('WASM 运行时缺失');
+        ort.env.wasm.numThreads = 1; ort.env.wasm.proxy = false;
+        ort.env.wasm.wasmBinary = await wasm.arrayBuffer();
+        const res = await fetch(aiAsset('models/silueta.onnx'));
+        if (!res.ok) throw new Error('模型文件缺失');
+        AI.session = await ort.InferenceSession.create(await res.arrayBuffer(), { executionProviders: ['wasm'], graphOptimizationLevel: 'all' });
+        AI.ready = true; AI.ep = 'wasm';
+        setAiStatus('Silueta 已就绪，点画面里的主体');
+        const btn = $('exAiLoad'); if (btn) { btn.textContent = 'Silueta 已就绪'; btn.disabled = true; }
+      } finally { AI.loading = null; setBusy(null); }
+    })();
+    return AI.loading;
   }
-
+  function aiTensor() {
+    const SZ = 320, mean = [0.485, 0.456, 0.406], std = [0.229, 0.224, 0.225];
+    const c = document.createElement('canvas'); c.width = SZ; c.height = SZ;
+    const g = c.getContext('2d', { willReadFrequently: true });
+    g.fillStyle = '#000'; g.fillRect(0, 0, SZ, SZ);
+    g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
+    g.drawImage(S.img.cv, 0, 0, SZ, SZ);
+    const d = g.getImageData(0, 0, SZ, SZ).data, n = SZ * SZ, inp = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) {
+      const j = i * 4;
+      inp[i] = (d[j] / 255 - mean[0]) / std[0];
+      inp[n + i] = (d[j + 1] / 255 - mean[1]) / std[1];
+      inp[n * 2 + i] = (d[j + 2] / 255 - mean[2]) / std[2];
+    }
+    return new ort.Tensor('float32', inp, [1, 3, SZ, SZ]);
+  }
   async function aiPick(x, y) {
     if (!S.img) return;
     try {
       await ensureAI();
-      if (!AI.embedded) {
-        setBusy('正在分析这张图…');
-        const blob = await new Promise((res) => S.img.cv.toBlob(res, 'image/png'));
-        await aiCall({ t: 'embed', blob }, 'embedded');
+      setBusy('AI 正在识别主体…');
+      const out = await AI.session.run({ 'input.1': aiTensor() });
+      const t = out['1959'] || out[Object.keys(out)[0]];
+      const n = 320 * 320; let mn = 1, mx = 0;
+      for (let i = 0; i < n; i++) { const v = t.data[i]; if (v < mn) mn = v; if (v > mx) mx = v; }
+      const range = Math.max(1e-6, mx - mn);
+      const mc = document.createElement('canvas'); mc.width = 320; mc.height = 320;
+      const mg = mc.getContext('2d'), im = mg.createImageData(320, 320);
+      for (let i = 0; i < n; i++) {
+        const a = Math.max(0, Math.min(255, Math.round((t.data[i] - mn) / range * 255)));
+        const j = i * 4; im.data[j] = im.data[j + 1] = im.data[j + 2] = 255; im.data[j + 3] = a;
       }
-      setBusy('正在找边界…');
-      const data = await aiCall({ t: 'click', pts: [[x, y]] }, 'mask');
-      const mask = new Uint8Array(data.m);
-      if (data.W !== S.img.w || data.H !== S.img.h) throw new Error('AI 没有找到有效区域');
-      const box = bboxOf(mask, S.img.w, S.img.h);
-      if (!box || box.area < 30) throw new Error('AI 没有找到有效区域');
-      addLayer(mask, box, true);
+      mg.putImageData(im, 0, 0);
+      const oc = document.createElement('canvas'); oc.width = S.img.w; oc.height = S.img.h;
+      const og = oc.getContext('2d', { willReadFrequently: true });
+      og.imageSmoothingEnabled = true; og.imageSmoothingQuality = 'high';
+      og.drawImage(mc, 0, 0, S.img.w, S.img.h);
+      const od = og.getImageData(0, 0, S.img.w, S.img.h).data;
+      const mask = new Uint8Array(S.img.w * S.img.h);
+      for (let i = 0; i < mask.length; i++) mask[i] = od[i * 4 + 3] >= 128 ? 1 : 0;
+      const labels = cc(mask, S.img.w, S.img.h);
+      const q = labels.label[y * S.img.w + x];
+      if (!q) { setStatus('这里没有识别到主体，换个位置'); return; }
+      const part = new Uint8Array(mask.length);
+      for (let i = 0; i < mask.length; i++) if (labels.label[i] === q) part[i] = 1;
+      const box = bboxOf(part, S.img.w, S.img.h);
+      if (!box || box.area < 30) { setStatus('AI 没有找到有效区域'); return; }
+      addLayer(part, box, true);
       renderElements(); drawOverlay();
-      setStatus('AI 已取出一个元素');
+      setStatus('AI 已抠出主体');
     } catch (e) {
-      setStatus('AI 点选失败：' + String(e.message || e).slice(0, 80));
-      PPApp.toast('AI 点选不可用，可以先用自动拆分或魔棒');
+      console.error(e);
+      setStatus('AI 抠主体失败：' + String(e.message || e).slice(0, 80));
+      PPApp.toast('AI 抠主体不可用，可以先用自动拆分或魔棒');
     } finally { setBusy(null); }
   }
 
@@ -860,7 +805,7 @@
       if (empty) empty.hidden = false;
       renderElements();
       setStatus('等待导入一张图');
-      AI.embedded = false;
+
     };
 
     canvas.addEventListener('pointerdown', (e) => {

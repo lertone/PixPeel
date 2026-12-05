@@ -8,6 +8,13 @@ Silueta / U²-Net general subject model
 - License: Apache License 2.0
 - Copyright belongs to the original U²-Net / rembg authors.
 
+MODNet portrait video matting
+- Files: renderer/vendor/models/modnet.onnx
+- Source: https://huggingface.co/Xenova/modnet (quantized ONNX export), original
+  https://github.com/ZHKKKe/MODNet
+- License: Apache License 2.0
+- Copyright belongs to the original MODNet authors.
+
 Real-ESRGAN general x4v3
 - Files: renderer/vendor/models/realesr-general-x4v3.onnx
 - Source: https://github.com/xinntao/Real-ESRGAN

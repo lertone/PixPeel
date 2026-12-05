@@ -116,6 +116,15 @@ v1.3.1 把原来的 SlimSAM「AI 点选」整个换掉了：不再有选中点 /
 - 想换更大的模型时，先看 LICENSE 和安装包体积；BiRefNet-lite 质量更好但 94–114MB、CPU 慢一个数量级，
   IS-Net int8 在 ORT Web 里 1024×1024 实测约 9 秒，所以默认没有选它们。
 
+### 视频抠图（v1.4.0）
+
+- 入口：导航 `video`，页面在 `renderer/video.js`，视图 `#v-video`；`showView('video')` 会调 `VideoMat.enter()`。
+- 模型：`renderer/vendor/models/modnet.onnx` 是 **量化版 MODNet**（约 6.6MB，Apache-2.0，来自 `Xenova/modnet`），主进程白名单名 `video/model.onnx`。
+- **必须用 WASM**：实测 fp32 模型在 ORT Web 的 WebGPU 后端会输出错误蒙版（均值 0.02 而不是 0.66），量化版在 WASM 上正确，约 1.5 秒/帧（512 短边）。不要为了速度改回 WebGPU。
+- 处理：`<video>` 逐帧 seek → 512 短边、32 对齐输入 → alpha → 时序平滑（变化 >0.5 不混，避免拖影）→ 羽化 → `destination-in` 合成 → PNG Blob。输出尺寸 1080/720/480/原始（最长 1920），帧率 12/15/24/30。
+- 导出：PNG 序列用 `fflate.zipSync`（store 模式，不压缩）；APNG 用 `UPNG.encode` + `pako`，只对 ≤72 帧且 ≤500k 像素开放，避免内存爆炸。模型 / 库都内置，不联网。
+- 取消：`V.cancel` 只在下一次循环检查，不能打断当前推理；已处理的帧保留，按钮仍可导出。
+
 ### 抠图增强（v1.2.0）
 
 - **拆出一块**：`SEG.mode='split'`。`segApply` 把「选区 ∩ 当前层」变成独立元素，原层只保留剩下的部分（全被拿走就删掉）。新层名是「{原层} 拆出」。
@@ -145,7 +154,7 @@ v1.2.1 修正（这些都是用户实测报过的）：
 ### 高清修复模型（v1.3.0）
 
 - `renderer/sr.js` + `renderer/vendor/ort/*` + `renderer/vendor/models/realesr-general-x4v3.onnx`。模型输入 `image` `[1,3,128,128]` RGB 0–1，输出 `upscaled_image` `[1,3,512,512]`，固定 4x；128 输入是模型内部固定 shape，改成 256 会 shape 推断失败。
-- 主进程 `asset:read` 放行 `sr/model.onnx`、`ai/model.onnx`、`sr/ort-wasm-simd-threaded.wasm` 和 `sr/ort-wasm-simd-threaded.jsep.wasm`；`package.json` 的 `asarUnpack` 必须包含 `renderer/vendor/ort/**` 和 `renderer/vendor/models/**`，否则打包后读不到。
+- 主进程 `asset:read` 放行 `sr/model.onnx`、`ai/model.onnx`、`video/model.onnx`、`sr/ort-wasm-simd-threaded.wasm` 和 `sr/ort-wasm-simd-threaded.jsep.wasm`；`package.json` 的 `asarUnpack` 必须包含 `renderer/vendor/ort/**` 和 `renderer/vendor/models/**`，否则打包后读不到。
 - `srEnsure()` 先建 WebGPU session（约 1.4s），失败才设 `ort.env.wasm.wasmBinary` 再建 WASM session。**不要在 WebGPU 之前设 wasmBinary**，会报 `d is not a function`。运行 `SR.ep` 可判断当前后端。
 - `srUpscale` 按 128 切块、每块保留 16px 上下文、只取中间 96×4 的区域拼接，块间无接缝；透明元素单独把 alpha 用 Lanczos 放大，硬边贴纸再做 smoothstep 收边。RGB 用 8 邻域向外生长填透明区，避免模型把边缘带黑。
 - 手动高清（素材库 ✦ 按钮 / `hdFile`）走模型；保存时自动高清 `buildOut` 里的 `hdCanvas(..., false)` 仍走经典 `hdEnhance`，否则批量保存太慢。设置项 `CFG.srModel` 默认 true，可在设置 → 素材处理关掉。

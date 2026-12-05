@@ -135,7 +135,7 @@
             <span class="splitTag">自动拆成 9 个</span>
           </div>
           <h3>拆开</h3>
-          <p>自动识别背景色和连通区域，边缘带抗锯齿。没拆对的，用点选、魔棒或 AI 点选补一刀。</p>
+          <p>自动识别背景色和连通区域，边缘带抗锯齿。没拆对的，用点选、魔棒或 AI 抠主体补一刀。</p>
         </article>
         <article class="stepCard">
           <span class="stepNo">03</span>
@@ -162,7 +162,7 @@
           <div class="bcCopy">
             <span class="bcKicker">01 / 拆元素</span>
             <h3>自动拆，也能手动补</h3>
-            <p>自动判断背景、按颜色聚类，或点一下直接取出。参数可调，拆完立刻看到透明底效果。可选 SlimSAM 轻量模型，点哪拆哪。</p>
+            <p>自动判断背景、按颜色聚类，或点一下直接取出。参数可调，拆完立刻看到透明底效果。内置 Silueta 通用主体模型，点画面里的主体就自动抠出来。</p>
             <a class="textLink" href="#extract">开始拆 <span>→</span></a>
           </div>
           <div class="bcArt">
@@ -324,7 +324,7 @@
         <div class="railLine"></div>
         <button class="railBtn tool on" data-tool="pick" type="button"><span class="rbIco">✥</span><span>点选</span></button>
         <button class="railBtn tool" data-tool="wand" type="button"><span class="rbIco">✦</span><span>魔棒</span></button>
-        <button class="railBtn tool ai" data-tool="ai" type="button"><span class="rbIco">AI</span><span>AI 点选</span></button>
+        <button class="railBtn tool ai" data-tool="ai" type="button"><span class="rbIco">AI</span><span>AI 抠主体</span></button>
         <div class="railSpacer"></div>
         <button class="railBtn ghost" id="exClear" type="button"><span class="rbIco">⌫</span><span>清空</span></button>
       </aside>
@@ -398,8 +398,8 @@
           <button class="btn wide" id="exResplit" type="button">重新拆分</button>
 
           <div class="aiBox">
-            <div class="aiHead"><b>AI 点选</b><span>SlimSAM · 本地</span></div>
-            <p id="exAiStatus">轻量模型约 13 MB，首次使用后缓存；不联网也能用自动拆分。</p>
+            <div class="aiHead"><b>AI 抠主体</b><span>Silueta · 本地</span></div>
+            <p id="exAiStatus">Silueta 通用主体模型约 44MB，本地推理；不联网也能用自动拆分。</p>
             <div class="aiProgress"><i id="exAiFill"></i></div>
             <button class="btn wide ghost" id="exAiLoad" type="button">加载 AI 模型</button>
           </div>
@@ -651,6 +651,7 @@
 
 <div class="toast" id="toast" hidden><span id="toastText"></span><button id="toastUndo" type="button" hidden>撤回</button></div>
 
+<script src="vendor/ort/ort.all.min.js"></script>
 <script src="js/store.js"></script>
 <script src="js/extract.js"></script>
 <script src="js/library.js"></script>

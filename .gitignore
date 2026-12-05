@@ -9,3 +9,6 @@ __pycache__/
 .idea/
 # 本地 npm 镜像设置（国内加速用），不进仓库
 .npmrc
+# 网页版 AI 运行时与模型：部署时从 renderer/vendor 复制，避免仓库里存两份大文件
+web/vendor/
+web/models/

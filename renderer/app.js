@@ -94,6 +94,7 @@ function showView(v) {
   if (v === 'lib') renderLib();
   if (v === 'set') renderSettings();
   if (v === 'board') Board.enter();
+  if (v === 'video' && typeof VideoMat !== 'undefined') VideoMat.enter();
   if (v === 'svglib' && typeof SvgLib !== 'undefined') SvgLib.render();
   if (v === 'svgcanvas' && typeof SvgCanvas !== 'undefined') SvgCanvas.enter();
 }
@@ -1133,7 +1134,7 @@ async function openFiles(list) {
 /* 外部拖图进来：按当前页签决定怎么处理
  * 拆元素页 → 导入并拆解；画板 → 当图层/底图；素材库 → 直接存进库；SVG 库 / SVG 画布 → 当 SVG 处理 */
 const curView = () => { const v = document.querySelector('.view.on'); return v ? v.id : 'v-edit'; };
-const DROP_HINT = { 'v-edit': 'dropToSplit', 'v-lib': 'dropToLib', 'v-svglib': 'dropToSvgLib', 'v-svgcanvas': 'dropToSvgCanvas' };
+const DROP_HINT = { 'v-edit': 'dropToSplit', 'v-video': 'vidDropHint', 'v-lib': 'dropToLib', 'v-svglib': 'dropToSvgLib', 'v-svgcanvas': 'dropToSvgCanvas' };
 ['dragover', 'dragenter'].forEach(ev => document.addEventListener(ev, e => {
   e.preventDefault();
   const d = $('#drop'); if (d) d.classList.add('over');

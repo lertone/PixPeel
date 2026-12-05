@@ -25,6 +25,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Copy local AI assets for the web app
+        run: |
+          mkdir -p web/vendor/ort web/models
+          cp renderer/vendor/ort/ort.all.min.js web/vendor/ort/
+          cp renderer/vendor/ort/ort-wasm-simd-threaded.jsep.wasm web/vendor/ort/
+          cp renderer/vendor/ort/ort-wasm-simd-threaded.jsep.mjs web/vendor/ort/
+          cp renderer/vendor/models/silueta.onnx web/models/
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

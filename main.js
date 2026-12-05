@@ -551,6 +551,7 @@ function ipc() {
   const SR_ASSETS = {
     'sr/model.onnx': path.join(__dirname, 'renderer', 'vendor', 'models', 'realesr-general-x4v3.onnx'),
     'ai/model.onnx': path.join(__dirname, 'renderer', 'vendor', 'models', 'silueta.onnx'),
+    'video/model.onnx': path.join(__dirname, 'renderer', 'vendor', 'models', 'modnet.onnx'),
     'sr/ort-wasm-simd-threaded.wasm': path.join(__dirname, 'renderer', 'vendor', 'ort', 'ort-wasm-simd-threaded.wasm'),
     'sr/ort-wasm-simd-threaded.jsep.wasm': path.join(__dirname, 'renderer', 'vendor', 'ort', 'ort-wasm-simd-threaded.jsep.wasm')
   };

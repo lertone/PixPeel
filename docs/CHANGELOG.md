@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.4.0
+
+Local video matting, plus the 1.3.1 static cutout / shape / SVG work synced to the web app and website.
+
+- **Video matting (portrait, Beta).** A new “Video matte” page imports MP4 / WebM / MOV, runs the bundled quantized MODNet (about 6.6 MB, Apache-2.0) frame by frame, and produces an alpha matte. Output size 1080 / 720 / 480 / original, 12–30 fps, temporal smoothing and 0–4 px edge feathering. Everything stays local.
+- **Transparent exports.** Export a **PNG sequence ZIP** (alpha preserved, ready for editing / compositing tools); short clips (≤72 frames and ≤500k pixels) can also be exported as a single **APNG** transparent animation. Processing can be stopped at any time and the finished frames still exported.
+- **Why WASM for MODNet.** Measured: the fp32 model produces an incorrect mask on the WebGPU backend; the quantized model is correct on WASM at about 1.5 s/frame (512 short edge). The video page therefore uses WASM deliberately, so it never “finishes” with a wrong matte.
+- Models / dependencies: quantized MODNet ONNX, pako, UPNG and fflate are bundled with the installer, fully offline.
+- Version 1.3.1 → 1.4.0.
+
 ## 1.3.1
 
 A better local AI model, predictable selection modes, independent shape sizing and colour, and SVG code import.
