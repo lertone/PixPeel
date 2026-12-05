@@ -61,7 +61,6 @@
 | --- | --- | --- |
 | Windows 64 位（绝大多数电脑，选这个） | `PixPeel-Setup-x.y.z-win-x64.exe` | 安装向导：许可协议 → 选择路径 → 安装进度 → 可选创建桌面快捷方式 |
 | Windows on ARM | `PixPeel-Setup-x.y.z-win-arm64.exe` | 原生 ARM 版；不确定就用上面的 x64，Windows 会自动模拟运行 |
-| Windows 32 位 | `PixPeel-Setup-x.y.z-win-ia32.exe` | 只有很老的 32 位系统才需要 |
 | macOS Apple 芯片 (M1/M2/M3…) | `PixPeel-x.y.z-mac-arm64.dmg` | 同版本也有 `.zip` |
 | macOS Intel | `PixPeel-x.y.z-mac-x64.dmg` | 同版本也有 `.zip` |
 | Linux 64 位 | `PixPeel-x.y.z-linux-x86_64.AppImage` / `…-linux-amd64.deb` / `…-linux-x86_64.rpm` | 免安装用 AppImage，Debian / Ubuntu 用 deb，Fedora / openSUSE 用 rpm |
@@ -117,7 +116,7 @@
 npm install
 npm start            # 开发运行
 
-npm run dist:win     # 仅 Windows 机器上：生成 x64 / ia32 / arm64 三个安装包（只要 64 位用 npm run dist:win64）
+npm run dist:win     # 仅 Windows 机器上：生成 x64 / arm64 两个安装包（只要 64 位用 npm run dist:win64）
 npm run dist:mac     # 仅 macOS 机器上：生成 dmg + zip（x64 / arm64）
 npm run dist:linux   # Linux 机器上：AppImage / deb / rpm（x64 / arm64）
 ```

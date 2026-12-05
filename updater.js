@@ -16,8 +16,8 @@ let pendingVersion = '';
 
 function supported() {
   if (!app.isPackaged) return false;
-  /* 只给 x64 开自动更新：Windows 三个架构是分开打包的，latest.yml 只会留下最后一次
-   * 构建的产物（所以 dist:win 特意把 x64 放在最后）。arm64 / ia32 仍然走下载页。 */
+  /* 只给 x64 开自动更新：Windows 架构是分开打包的，latest.yml 只会留下最后一次
+   * 构建的产物（所以 dist:win 特意把 x64 放在最后）。arm64 仍然走下载页。 */
   if (process.platform === 'win32') return process.arch === 'x64';
   if (process.platform === 'linux') return process.arch === 'x64' && !!process.env.APPIMAGE;
   return false;

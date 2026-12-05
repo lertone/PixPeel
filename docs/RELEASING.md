@@ -18,7 +18,7 @@
 
 ```bash
 npm install
-npm run dist:win        # Windows：x64 / ia32 / arm64 三个安装包
+npm run dist:win        # Windows：x64 / arm64 两个安装包（Electron 45 起不再支持 32 位）
 npm run dist:win64      # Windows：只要 64 位
 npm run dist:mac        # macOS：dmg + zip
 npm run dist:linux      # Linux：AppImage / deb / rpm

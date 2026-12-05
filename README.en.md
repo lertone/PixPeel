@@ -61,7 +61,6 @@ Get the file for your system from [Releases](https://github.com/lertone/PixPeel/
 | --- | --- | --- |
 | Windows 64-bit (most PCs — take this) | `PixPeel-Setup-x.y.z-win-x64.exe` | Wizard: license → install path → progress → optional desktop shortcut |
 | Windows on ARM | `PixPeel-Setup-x.y.z-win-arm64.exe` | Native ARM build; if unsure use the x64 one, Windows emulates it fine |
-| Windows 32-bit | `PixPeel-Setup-x.y.z-win-ia32.exe` | Only for very old 32-bit systems |
 | macOS Apple Silicon | `PixPeel-x.y.z-mac-arm64.dmg` | a `.zip` of the same build is there too |
 | macOS Intel | `PixPeel-x.y.z-mac-x64.dmg` | a `.zip` of the same build is there too |
 | Linux 64-bit | `PixPeel-x.y.z-linux-x86_64.AppImage` / `…-linux-amd64.deb` / `…-linux-x86_64.rpm` | AppImage needs no install, deb for Debian / Ubuntu, rpm for Fedora / openSUSE |
@@ -116,7 +115,7 @@ Requires [Node.js](https://nodejs.org) 20+.
 npm install
 npm start            # run in development
 
-npm run dist:win     # on Windows: x64 / ia32 / arm64 installers
+npm run dist:win     # on Windows: x64 / arm64 installers
 npm run dist:mac     # on macOS: dmg + zip (x64 / arm64)
 npm run dist:linux   # on Linux: AppImage / deb / rpm (x64 / arm64)
 ```
