@@ -8,6 +8,8 @@
  * 拉一次 latest*.yml，下载动作必须由用户点击触发。
  */
 const { app, dialog } = require('electron');
+const fs = require('fs');
+const path = require('path');
 
 let au = null;
 let api = null;
@@ -15,7 +17,11 @@ let status = 'idle';           // idle | downloading | ready
 let pendingVersion = '';
 
 function supported() {
-  if (!app.isPackaged) return false;
+  /* Electron 45 在 `electron .` 开发模式下也可能把 isPackaged 报成 true，
+     再用 process.defaultApp 和 app-update.yml 是否存在兜底，避免开发时
+     去读 node_modules/electron/dist/resources/app-update.yml 报 ENOENT。 */
+  if (!app.isPackaged || process.defaultApp) return false;
+  if (!fs.existsSync(path.join(process.resourcesPath, 'app-update.yml'))) return false;
   /* 只给 x64 开自动更新：Windows 架构是分开打包的，latest.yml 只会留下最后一次
    * 构建的产物（所以 dist:win 特意把 x64 放在最后）。arm64 仍然走下载页。 */
   if (process.platform === 'win32') return process.arch === 'x64';
