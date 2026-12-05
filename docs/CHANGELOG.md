@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.5.2
+
+- **AI subject is back to SlimSAM**: the default is again the SlimSAM click picker from before 1.3.0, in quantized q8 or full-precision fp32. The model is downloaded and cached on first use, so it no longer inflates the installer.
+- **Silueta is now optional**: the U²-Net general-subject model (44 MB) remains available and can be downloaded from the AI panel when needed — useful for whole-subject segmentation or “cut the largest subject”.
+- **RVM is downloaded on demand**: the video matting model is no longer bundled; the video page offers a “Download model” button on first use. This keeps GPL-3.0 weights out of the PolyForm-licensed installer.
+- **License notices**: added Settings → Third-party components & licenses and `docs/THIRD-PARTY.md`, listing licenses and sources for SlimSAM / Silueta / RVM / Real-ESRGAN / ONNX Runtime, etc.
+- **Drop hint no longer gets stuck**: the “Drop to import and split” hint now has a timeout and disappears when the pointer leaves the window or the file is dropped.
+- **Duplicate multi-select button removed**: the library keeps “Exit multi-select” and drops the redundant “Clear selection” button and its code.
+- Version 1.5.1 → 1.5.2.
+
 ## 1.5.1
 
 - **SVG canvas “Clear all” works again**: the SVG library and the canvas used the same element IDs for their buttons, so the canvas button ended up bound to the library action. They now use unique IDs and scoped lookups.

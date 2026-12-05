@@ -346,9 +346,11 @@ async function hdDecorate() {
         <select id="sGap"><option value="0">${t('sGapOff')}</option><option value="2">2 px</option><option value="3">3 px</option><option value="4">4 px</option><option value="5">5 px</option><option value="6">6 px</option></select></div>
       <div class="item"><div><div class="t">${t('sSoft')}</div><div class="d">${t('sSoftD')}</div></div>
         <div class="row2"><input type="range" id="sSoft" min="0" max="6" step="1" style="width:120px"><b id="sSoftN"></b></div></div>
-      <div class="item"><div><div class="t">${t('aiModel')}</div><div class="d">${t('aiModelNewDesc')}</div></div><b class="dim">Silueta · 44 MB</b></div>
+      <div class="item"><div><div class="t">${t('aiModel')}</div><div class="d">${t('aiModelNewDesc')}</div></div><b class="dim">SlimSAM / Silueta</b></div>
+      <div class="item"><div><div class="t">${t('sLic')}</div><div class="d">${t('sLicD')}</div></div><button class="btn" id="sLic">${t('viewBtn')}</button></div>
       <div class="item"><div><div class="t">${t('sKeys')}</div><div class="d">${t('sKeysD')}</div></div><button class="btn" id="sKeys">${t('viewBtn')}</button></div>`;
     sets[Math.min(1, sets.length - 1)].after(box);
+    $('#sLic').onclick = () => showDoc('THIRD-PARTY', t('sLic'));
     $('#sHD').onchange = async (e) => { const r = await api.setSettings({ autoHD: e.target.checked }); if (r && r.settings) CFG = r.settings; else CFG.autoHD = e.target.checked; };
     const ssr = $('#sSR');
     if (ssr) ssr.onchange = async (e) => {

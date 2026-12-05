@@ -1,7 +1,7 @@
 {
   "name": "pixpeel",
   "productName": "PixPeel",
-  "version": "1.5.1",
+  "version": "1.5.2",
   "description": "Capture or import an image, auto-split it into elements and save them as transparent PNG stickers. 一键拆元素，存成透明底贴纸。",
   "main": "main.js",
   "author": "PixPeel contributors",
@@ -55,6 +55,7 @@
       "main.js",
       "preload.js",
       "lib.js",
+      "models.js",
       "server.js",
       "config.js",
       "updater.js",
@@ -68,6 +69,8 @@
       "build/icon.png",
       "build/icon.ico",
       "build/notify.png",
+      "!renderer/vendor/models/silueta.onnx",
+      "!renderer/vendor/models/rvm.onnx",
       "!**/*.map"
     ],
     "asarUnpack": [

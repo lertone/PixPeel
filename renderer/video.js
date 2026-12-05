@@ -12,7 +12,7 @@ const VideoMat = (() => {
     w: 0, h: 0, duration: 0, outW: 0, outH: 0, outFps: 15,
     session: null, loading: null, ep: '', failed: false, rec: null,
     frames: [], rawFrames: null, previews: [], previewIdx: 0, previewTimer: 0,
-    busy: false, cancel: false, lastBlob: null
+    busy: false, cancel: false, lastBlob: null, modelReady: false, downloading: false
   };
   const MODEL_SHORT = 512;          // 短边 512，MODNet 官方推荐
   const MODEL_MAX = 1024;
@@ -47,6 +47,8 @@ const VideoMat = (() => {
           <div class="vidGrp">
             <div class="gt">${t('vidModel')}</div>
             <div class="vidModel"><b>RVM</b><span>${t('vidModelDesc')}</span></div>
+            <div class="tip" id="vidModelStat"></div>
+            <button class="btn sm" id="vidModelDl" type="button" hidden>${t('modelDl')}</button>
             <div class="vidState" id="vidState">${t('vidModelIdle')}</div>
           </div>
           <div class="vidGrp">
@@ -107,6 +109,7 @@ const VideoMat = (() => {
     $('#vidFile').onchange = (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) loadFile(f); };
     $('#vidStart').onclick = start;
     $('#vidCancel').onclick = cancel;
+    $('#vidModelDl').onclick = downloadModel;
     $('#vidZip').onclick = exportZip;
     $('#vidGif').onclick = exportGif;
     $('#vidApng').onclick = exportApng;
@@ -122,6 +125,40 @@ const VideoMat = (() => {
       if (f) loadFile(f); else toast(t('vidDropBad'));
     });
     syncUi();
+    syncModel();
+  }
+
+  /* RVM 权重不随安装包分发，第一次用视频抠图时由用户点击下载 */
+  async function syncModel() {
+    const b = $('#vidModelDl'), s = $('#vidModelStat');
+    if (!b || !s) return;
+    let st = null;
+    try { st = await api.modelStatus('rvm'); } catch (e) { /* ignore */ }
+    V.modelReady = !!(st && st.ready);
+    b.hidden = V.modelReady;
+    b.disabled = V.downloading;
+    s.textContent = V.modelReady ? t('modelReady') : t('modelNeedDl');
+  }
+  async function downloadModel() {
+    if (V.downloading) return;
+    V.downloading = true;
+    const b = $('#vidModelDl'), s = $('#vidModelStat');
+    if (b) { b.disabled = true; b.textContent = t('modelDlPct', { p: 0 }); }
+    if (s) s.textContent = t('modelDownloading');
+    const off = api.onModelProgress((p) => {
+      if (!b || p.id !== 'rvm') return;
+      const pct = p.total ? Math.min(100, Math.round(p.got / p.total * 100)) : 0;
+      b.textContent = t('modelDlPct', { p: pct });
+    });
+    const r = await api.modelDownload('rvm');
+    off();
+    V.downloading = false;
+    if (r && r.ok) { toast(t('modelDlDone')); if (b) b.textContent = t('modelDl'); await syncModel(); }
+    else {
+      toast(t('modelDlFail', { e: (r && r.msg) || '' }));
+      if (b) { b.disabled = false; b.textContent = t('modelDl'); }
+      if (s) s.textContent = t('modelNeedDl');
+    }
   }
 
   async function loadFile(f) {
@@ -274,7 +311,7 @@ const VideoMat = (() => {
     if (V.session) return;
     if (V.loading) return V.loading;
     V.loading = (async () => {
-      const bytes = await api.readAsset('video/rvm.onnx');
+      const bytes = await api.modelRead('rvm');
       if (!bytes) throw new Error('RVM model missing');
       const model = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
       const wasm = await api.readAsset('sr/ort-wasm-simd-threaded.jsep.wasm');
@@ -374,6 +411,8 @@ const VideoMat = (() => {
   async function start() {
     if (!V.video || V.busy) return;
     if (!V.duration || !isFinite(V.duration)) { toast(t('vidNoDuration')); return; }
+    const ms = await api.modelStatus('rvm').catch(() => null);
+    if (!ms || !ms.ready) { toast(t('modelNeedDl')); syncModel(); return; }
     resetResult();
     V.busy = true; V.cancel = false;
     const out = outSize(); V.outW = out.w; V.outH = out.h;

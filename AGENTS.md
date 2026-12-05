@@ -101,25 +101,22 @@ docs/            CHANGELOG（中英）、PRIVACY、LINK-PROTOCOL、RELEASING
 
 补缝宽度和「把两个挨得很近的元素连成一个」在几何上是同一件事，无法两全——所以宽度做成可调，让用户取舍。
 
-### AI 抠主体（Silueta，v1.3.1 起）
+### AI 抠主体（SlimSAM 默认 / Silueta 可选，v1.5.2 起）
 
-v1.3.1 把原来的 SlimSAM「AI 点选」整个换掉了：不再有选中点 / 排除点，也不再有 `SEG.aiPts` / `SEG.aiLayer`。
-模型是随安装包内置的 **Silueta（U²-Net 通用主体，320×320，44MB，Apache-2.0）**，放在
-`renderer/vendor/models/silueta.onnx`，主进程 `asset:read` 白名单里叫 `ai/model.onnx`。
+1.3.1–1.5.1 曾把 AI 整个换成内置 Silueta；1.5.2 起恢复 1.3.0 之前的 SlimSAM 点选，并保留 Silueta 作为可选项。
 
-- `renderer/ai.js` 用 ONNX Runtime Web 的 **WASM** 后端跑（实测 WebGPU 会在 `DequantizeLinear` 上报错，
-  别改回去）。必须配 `ort-wasm-simd-threaded.jsep.wasm`，配普通 wasm 会报 `d is not a function`。
-- 整图只跑一次，结果按图块缓存在 `AISubject.state.cache`；点画面里的主体只取包含该点的连通块，
-  之后点同一张图的其它主体是毫秒级。
-- 连通块交给 `segApply()`，所以「新建元素 / 加到当前 / 从当前减去 / 拆出一块」对 AI 同样有效。
-- 换图 / 切图块 / `segReset()` 必须 `AISubject.reset()`，否则会用上一张图的蒙版。
-- 想换更大的模型时，先看 LICENSE 和安装包体积；BiRefNet-lite 质量更好但 94–114MB、CPU 慢一个数量级，
-  IS-Net int8 在 ORT Web 里 1024×1024 实测约 9 秒，所以默认没有选它们。
+- **默认 SlimSAM**：`renderer/ai-slimsam.js` 在 Worker 里加载 Transformers.js（CDN 三选一）→ `Xenova/slimsam-77-uniform`，量化 q8 / 浮点 fp32 两档。权重不随安装包分发，首次使用时从 Hugging Face（国内自动尝试 hf-mirror）下载并缓存；`localStorage.pp_ai_pick_model` 记住用户选的档位。
+- **可选 Silueta**：`renderer/ai.js` 的 `SiluetaAI` 仍是原来的 U²-Net 整图 + 连通块方案（WASM，`ort-wasm-simd-threaded.jsep.wasm`），但模型不再内置，改从 `models/silueta.onnx`（userData）读取，由 AI 面板下载。
+- **可选 RVM**：`renderer/video.js` 的 `ensureModel()` 用 `api.modelRead('rvm')`；模型不在安装包里，视频页首次使用要用户点「下载模型」。
+- 模型下载统一走 `models.js`：`net.fetch` 跟随 GitHub 302，落到 `<userData>/models/*.onnx`，校验文件大小；IPC 是 `model:status` / `model:read` / `model:download`，进度事件 `model:progress`。
+- 两个引擎最终都交给 `segApply()`，所以「新建元素 / 加到当前 / 从当前减去 / 拆出一块」对 AI 同样有效。
+- 换图 / 切图块 / `segReset()` 必须 `AISubject.reset()`：Silueta 清整图缓存，SlimSAM 清掉当前图的 embedding。
+- MIT / Apache-2.0 的 SlimSAM、Silueta 由用户下载；GPL-3.0 的 RVM 也不随包分发，避免和 PolyForm 非商用许可混在一起。许可清单见 `docs/THIRD-PARTY.md` 和 `THIRD-PARTY-NOTICES.txt`。
 
 ### 视频抠图（v1.4.0）
 
 - 入口：导航 `video`，页面在 `renderer/video.js`，视图 `#v-video`；`showView('video')` 会调 `VideoMat.enter()`。
-- 模型：`renderer/vendor/models/rvm.onnx` 是 **RVM MobileNetV3 fp32**（约 15MB，GPL-3.0，来自 PeterL1n/RobustVideoMatting v1.0.0），主进程白名单名 `video/rvm.onnx`。GPL 组件和 PolyForm 非商用许可并存，发布时必须保留源码与 NOTICES 里的说明。
+- 模型：**RVM MobileNetV3 fp32**（约 15MB，GPL-3.0，来自 PeterL1n/RobustVideoMatting v1.0.0），不随安装包分发；用户在视频页手动下载到 `<userData>/models/rvm.onnx`。GPL 组件的源码与许可见上游仓库和 `THIRD-PARTY-NOTICES.txt`。
 - 处理：`<video>` 逐帧 seek → 512 短边、32 对齐输入 → RVM（带 `r1i..r4i` 循环状态，`downsample_ratio=0.5`）→ `pha` → 羽化 → `destination-in` 合成 → PNG Blob。输出尺寸 1080/720/480/原始（最长 1920），帧率 12/15/24/30；9:16 用 `fitCanvas()` 按舞台尺寸完整显示。
 - 导出：PNG 序列用 `fflate.zipSync`（store 模式，不压缩）；GIF 用 `gifenc`（`rgba4444` + 1-bit alpha，≤240 帧且 ≤1.2MP）；APNG 用 `UPNG.encode` + `pako`（≤72 帧且 ≤500k 像素）。导出后显示文件大小，`#vidSizeInfo` 显示 PNG 总大小。
 - 取消：`V.cancel` 只在下一次循环检查，不能打断当前推理；已处理的帧保留，按钮仍可导出。

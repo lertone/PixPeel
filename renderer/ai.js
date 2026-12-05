@@ -1,21 +1,21 @@
-/* PixPeel · AI 抠主体（Silueta / U²-Net 通用主体分割，随安装包内置）
+/* PixPeel · AI 抠主体
  *
- * 和旧的 SlimSAM 点选不同：这里不再维护「选中点 / 排除点」。
- * 模型对整张图跑一次，输出一张主体概率图；再按连通块拆开。
- * 用户点画面里的哪个主体，就取包含该点的连通块，交给 segApply 走
- * 「新建元素 / 加到当前 / 从当前减去 / 拆出一块」同一套流程。
+ * 两种点选引擎，用户自己选（设置里会记住）：
+ *   1. SlimSAM 量化 / 浮点（默认）——恢复 1.3.0 之前的行为，点哪抠哪；
+ *      权重不随安装包分发，第一次使用时由 Transformers.js 从 Hugging Face 下载。
+ *   2. Silueta（U²-Net 通用主体，可选）——整图跑一次，按显著主体拆连通块；
+ *      44MB 权重不进安装包，用户在 AI 面板里手动下载。
  *
- * 模型：Silueta（U²-Net 系列，rembg 的通用主体权重），Apache-2.0，44 MB，320×320 输入。
- * 推理走 ONNX Runtime Web 的 WASM 后端，完全离线；实测 640×480 约 2.6 秒。
+ * 两者最终都交给 segApply 走「新建 / 加到当前 / 从当前减去 / 拆出一块」同一套流程。
  */
-const AISubject = (() => {
+const SiluetaAI = (() => {
   const A = { session: null, loading: null, failed: false, failedMsg: '', cache: null, ep: '', busy: false, gen: 0 };
-  const SIZE = 320;                       // Silueta / U²-Net 的固定输入尺寸
+  const SIZE = 320;
   const INPUT_NAME = 'input.1';
   const OUTPUT_NAME = '1959';
   const MEAN = [0.485, 0.456, 0.406], STD = [0.229, 0.224, 0.225];
-  const MIN_AREA_RATIO = 0.0002;          // 太小的碎点不当作主体
-  const THRESHOLD = 128;                  // alpha 0–255 的二分阈值
+  const MIN_AREA_RATIO = 0.0002;
+  const THRESHOLD = 128;
 
   async function ensure() {
     if (A.session) return true;
@@ -24,18 +24,12 @@ const AISubject = (() => {
     A.loading = (async () => {
       try {
         if (typeof ort === 'undefined') throw new Error('onnxruntime-web not loaded');
-        const bytes = await api.readAsset('ai/model.onnx');
-        if (!bytes) throw new Error('AI model asset missing');
+        /* Silueta 不再随安装包分发，用户下载后才在 userData/models 里 */
+        const bytes = await api.modelRead('silueta');
+        if (!bytes) { const e = new Error('silueta-missing'); e.code = 'silueta-missing'; throw e; }
         const model = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
-        /* QDQ 量化模型直接用 WASM：实测 WebGPU 后端会在 DequantizeLinear 上报
-           “dequantizing int32 has no zero point”，所以不浪费一次失败的初始化。
-           模型只有 44MB，WASM 单线程一张图约 1–2 秒，完全够用。 */
-        /* ort.all.min.js 是带 WebGPU 的 jsep 版本，WASM 后端必须配 jsep 的 wasm，
-           用普通 ort-wasm-simd-threaded.wasm 会报 `d is not a function`。 */
         const wasm = await api.readAsset('sr/ort-wasm-simd-threaded.jsep.wasm');
         if (!wasm) throw new Error('WASM runtime missing');
-        /* Electron 里通常支持 SharedArrayBuffer；多线程 WASM 比单线程快数倍。
-           真跑不起来时下面的 catch 会退回单线程再试一次。 */
         ort.env.wasm.numThreads = Math.max(1, Math.min(4, navigator.hardwareConcurrency || 1));
         ort.env.wasm.proxy = false;
         const wb = wasm instanceof ArrayBuffer ? wasm : wasm.buffer.slice(wasm.byteOffset, wasm.byteOffset + wasm.byteLength);
@@ -58,7 +52,6 @@ const AISubject = (() => {
     return A.loading;
   }
 
-  /** 源图 → 320×320 NCHW 张量（U²-Net 系列用 ImageNet 均值 / 方差） */
   function tensorOf(src) {
     const c = document.createElement('canvas'); c.width = SIZE; c.height = SIZE;
     const g = c.getContext('2d', { willReadFrequently: true });
@@ -76,7 +69,6 @@ const AISubject = (() => {
     return new ort.Tensor('float32', inp, [1, 3, SIZE, SIZE]);
   }
 
-  /** 跑整图，返回原图尺寸的二值主体蒙版 */
   async function run(src) {
     await ensure();
     const t0 = performance.now();
@@ -88,7 +80,6 @@ const AISubject = (() => {
     for (let i = 0; i < d.length; i++) { const v = d[i]; if (v < mn) mn = v; if (v > mx) mx = v; }
     if (!(mx - mn > 0.1)) throw new Error('AI found nothing');
     const range = mx - mn;
-    /* 概率图 → alpha → 缩放到原图 → 二值化 */
     const mc = document.createElement('canvas'); mc.width = SIZE; mc.height = SIZE;
     const mg = mc.getContext('2d');
     const im = mg.createImageData(SIZE, SIZE);
@@ -112,7 +103,6 @@ const AISubject = (() => {
     return { full, w, h };
   }
 
-  /** 当前图块的整图结果（含连通块），同一张图只跑一次 */
   async function maskForCurrent() {
     const tile = segCurTile();
     if (!tile) throw new Error('no image');
@@ -124,7 +114,6 @@ const AISubject = (() => {
       segBusy(t('aiBusy'));
       await _yield();
       const r = await run(tile.src);
-      /* 推理期间换了图 / 清空了画布：这次结果作废，别套到新图上 */
       if (A.gen !== gen) throw new Error('stale');
       const cc = segCC(r.full, r.w, r.h);
       const minA = Math.max(16, r.w * r.h * MIN_AREA_RATIO);
@@ -155,8 +144,6 @@ const AISubject = (() => {
     if (typeof segParams === 'function') segParams();
   }
 
-  /* 整图 320×320 会把小图标、小按钮压没。点不到连通块（或点到一大片背景）时，
-     围绕点击位置裁一块原图放大再跑一次模型，让小元素在裁剪图里变成主体。 */
   async function pickByCrop(tile, x, y) {
     const w = tile.src.w, h = tile.src.h;
     if (!w || !h) return null;
@@ -188,28 +175,12 @@ const AISubject = (() => {
     return null;
   }
 
-  /* 模型没找到主体时的兜底：按点击位置用魔棒取一块，至少不让点击完全没反应 */
-  function wandFallback(x, y) {
-    try {
-      const mask = segWand(x, y, (typeof SEG !== 'undefined' && SEG.wtol) || 32);
-      let hit = 0;
-      for (let i = 0; i < mask.length && !hit; i++) if (mask[i]) hit = 1;
-      if (!hit) return false;
-      segApply(mask); segList(); segRender();
-      if (typeof segParams === 'function') segParams();
-      toast(t('aiWandFallback'));
-      return true;
-    } catch (e) { return false; }
-  }
-
-  /** 点画面里的主体：只取包含该点的那一个连通块；点不到就裁剪放大再试 */
   async function pickAt(x, y) {
     try {
       const c = await maskForCurrent();
       const i = Math.max(0, Math.min(c.w * c.h - 1, y * c.w + x));
       const q = c.cc.lab[i];
       const cp = q ? c.comps.find(v => v.q === q) : null;
-      /* 点到的块太大（大概率是背景）也走放大识别，避免小元素被背景吞掉 */
       if (cp && cp.area <= c.w * c.h * 0.85) {
         applyComp(c, q);
         return true;
@@ -224,21 +195,20 @@ const AISubject = (() => {
         if (typeof segParams === 'function') segParams();
         return true;
       }
-      if (wandFallback(x, y)) return true;
+      if (aiWandFallback(x, y)) return true;
       toast(t('aiNoSubject'));
       return false;
     } catch (e) {
       A.lastError = String(e && e.message || e);
       segBusy('');
       const msg = String(e && e.message || e);
-      /* Silueta 是「显著主体」模型，纯 UI / 没明显主体时会返回空，不是坏了 */
-      if (/found nothing|no mask/i.test(msg) && wandFallback(x, y)) return true;
+      if (msg === 'silueta-missing') { toast(t('aiModelMissing')); return false; }
+      if (/found nothing|no mask/i.test(msg) && aiWandFallback(x, y)) return true;
       if (msg !== 'busy' && msg !== 'stale') toast(t('aiFail', { e: msg.slice(0, 60) }));
       return false;
     }
   }
 
-  /** 不点图，直接抠最大的主体（键盘 / 面板按钮） */
   async function pickLargest() {
     try {
       const c = await maskForCurrent();
@@ -249,29 +219,133 @@ const AISubject = (() => {
       A.lastError = String(e && e.message || e);
       segBusy('');
       const msg = String(e && e.message || e);
+      if (msg === 'silueta-missing') { toast(t('aiModelMissing')); return false; }
       if (msg !== 'busy' && msg !== 'stale') toast(t('aiFail', { e: msg.slice(0, 60) }));
       return false;
     }
   }
 
-  function reset() { A.cache = null; A.gen++; }
-  function info() {
-    return { name: t('aiModelName'), size: '44 MB', ep: A.ep, lastMs: A.lastMs || 0, ready: !!A.session };
-  }
-  return { ensure, pickAt, pickLargest, reset, info, state: A };
+  function reset() { A.cache = null; A.gen++; A.failed = false; A.failedMsg = ''; }
+  return { ensure, pickAt, pickLargest, reset, state: A, info: () => ({ ready: !!A.session, ep: A.ep, lastMs: A.lastMs || 0 }) };
 })();
 
-/** AI 工具的参数面板：不再有选中点 / 排除点，只有「点画面」和「抠最大主体」 */
+/* 模型没找到主体时的兜底：按点击位置用魔棒取一块，至少不让点击完全没反应 */
+function aiWandFallback(x, y) {
+  try {
+    const mask = segWand(x, y, (typeof SEG !== 'undefined' && SEG.wtol) || 32);
+    let hit = 0;
+    for (let i = 0; i < mask.length && !hit; i++) if (mask[i]) hit = 1;
+    if (!hit) return false;
+    segApply(mask); segList(); segRender();
+    if (typeof segParams === 'function') segParams();
+    toast(t('aiWandFallback'));
+    return true;
+  } catch (e) { return false; }
+}
+
+/* ───────── 模型选择 ───────── */
+const AI_PICK_KEY = 'pp_ai_pick_model';
+const AI_PICK_MODES = ['slimsam-q8', 'slimsam-fp32', 'silueta'];
+let aiPickMode = (() => {
+  try { const m = localStorage.getItem(AI_PICK_KEY); return AI_PICK_MODES.includes(m) ? m : 'slimsam-q8'; } catch (e) { return 'slimsam-q8'; }
+})();
+SlimSAM.setMode(aiPickMode === 'slimsam-fp32' ? 'fp32' : 'q8');
+
+function aiSetPickMode(m) {
+  if (!AI_PICK_MODES.includes(m)) return;
+  aiPickMode = m;
+  try { localStorage.setItem(AI_PICK_KEY, m); } catch (e) { }
+  SlimSAM.setMode(m === 'slimsam-fp32' ? 'fp32' : 'q8');
+  AISubject.reset();
+}
+
+const AISubject = {
+  get mode() { return aiPickMode; },
+  setMode: aiSetPickMode,
+  reset() { SiluetaAI.reset(); SlimSAM.reset(); },
+  async pickAt(x, y) {
+    if (aiPickMode === 'silueta') return SiluetaAI.pickAt(x, y);
+    try {
+      const tile = segCurTile(); if (!tile) return false;
+      const r = await SlimSAM.pickAt(tile, x, y);
+      const m = r && r.m;
+      if (!m || !m.length) throw new Error('empty mask');
+      let area = 0;
+      for (let i = 0; i < m.length; i++) { if (m[i]) { area++; if (area > 4) break; } }
+      if (area <= 4) return aiWandFallback(x, y) || (toast(t('aiNoSubject')), false);
+      segApply(m); segList(); segRender();
+      if (typeof segParams === 'function') segParams();
+      return true;
+    } catch (e) {
+      segBusy('');
+      const msg = String(e && e.message || e);
+      if (msg !== 'busy' && msg !== 'stale') toast(t('aiFail', { e: msg.slice(0, 80) }));
+      return false;
+    }
+  },
+  async pickLargest() {
+    if (aiPickMode !== 'silueta') { toast(t('aiNeedClick')); return false; }
+    return SiluetaAI.pickLargest();
+  },
+  info() {
+    if (aiPickMode === 'silueta') return { name: 'Silueta', size: '44 MB', ready: SiluetaAI.info().ready };
+    return { name: aiPickMode === 'slimsam-fp32' ? t('aiModelF') : t('aiModelQ'), size: aiPickMode === 'slimsam-fp32' ? '40–100 MB' : '15–40 MB', ready: SlimSAM.info().ready };
+  }
+};
+
+/* AI 工具面板：模型选择 + 下载 Silueta + 最大主体 */
 function aiPanel() {
+  const sil = aiPickMode === 'silueta';
+  const btn = (id, label) => `<button class="btn sm ${aiPickMode === id ? 'primary' : ''}" data-ai-mode="${id}">${label}</button>`;
   return `<div class="aibox">
-    <div class="airow"><span>${t('aiNow')}</span><b>${t('aiModelName')}</b></div>
-    <div class="airow"><span>${t('aiModelSize')}</span><span>44 MB · ${t('aiBuiltin')}</span></div>
-    <div class="airow"><span>${t('aiReq')}</span><span>${t('aiReqNew')}</span></div>
-    <div class="chips"><button class="btn sm" id="aiLargest">${t('aiLargest')}</button></div>
-    <div class="tip">${t('tipAi')}</div>
+    <div class="airow"><span>${t('aiNow')}</span><b>${sil ? 'Silueta' : (aiPickMode === 'slimsam-fp32' ? t('aiModelF') : t('aiModelQ'))}</b></div>
+    <div class="chips">${btn('slimsam-q8', t('aiModelQ'))}${btn('slimsam-fp32', t('aiModelF'))}${btn('silueta', 'Silueta')}</div>
+    ${sil
+      ? `<div class="airow"><span>${t('aiModelSize')}</span><span>44 MB · ${t('aiOptional')}</span></div>
+         <div class="airow"><span>${t('aiState')}</span><span id="aiModelState">…</span></div>
+         <div class="chips"><button class="btn sm" id="aiModelDl">${t('modelDl')}</button></div>`
+      : `<div class="airow"><span>${t('aiModelSize')}</span><span>${aiPickMode === 'slimsam-fp32' ? '40–100 MB' : '15–40 MB'} · ${t('aiDlFirst')}</span></div>`}
+    <div class="chips">${sil ? `<button class="btn sm" id="aiLargest">${t('aiLargest')}</button>` : ''}</div>
+    <div class="tip">${sil ? t('tipAiSilueta') : t('tipAiSlim')}</div>
   </div>`;
 }
+
+async function refreshSiluetaState() {
+  const s = document.querySelector('#aiModelState'), b = document.querySelector('#aiModelDl');
+  if (!s) return;
+  let st = null;
+  try { st = await api.modelStatus('silueta'); } catch (e) { /* ignore */ }
+  if (st && st.ready) { s.textContent = t('aiReady'); if (b) b.hidden = true; }
+  else { s.textContent = t('aiNotReady'); if (b) b.hidden = false; }
+}
+
+async function downloadSilueta(btn) {
+  if (!btn || btn.disabled) return;
+  btn.disabled = true;
+  btn.textContent = t('modelDlPct', { p: 0 });
+  const off = api.onModelProgress((p) => {
+    if (p.id !== 'silueta') return;
+    const pct = p.total ? Math.min(100, Math.round(p.got / p.total * 100)) : 0;
+    btn.textContent = t('modelDlPct', { p: pct });
+  });
+  const r = await api.modelDownload('silueta');
+  off();
+  btn.disabled = false;
+  if (r && r.ok) { SiluetaAI.reset(); toast(t('modelDlDone')); await refreshSiluetaState(); renderSiluetaPanel(); }
+  else { btn.textContent = t('modelDl'); toast(t('modelDlFail', { e: (r && r.msg) || '' })); }
+}
+
+/* 下载完成后把 Silueta 的缓存清掉，下次点主体直接加载新文件 */
+function renderSiluetaPanel() {
+  if (typeof segParams === 'function') segParams();
+}
+
 function aiBind() {
-  const b = document.querySelector('#aiLargest');
-  if (b) b.onclick = () => AISubject.pickLargest();
+  document.querySelectorAll('[data-ai-mode]').forEach((b) => {
+    b.onclick = () => { aiSetPickMode(b.dataset.aiMode); if (typeof segParams === 'function') segParams(); };
+  });
+  const dl = document.querySelector('#aiModelDl');
+  if (dl) { refreshSiluetaState(); dl.onclick = () => downloadSilueta(dl); }
+  const lb = document.querySelector('#aiLargest');
+  if (lb) lb.onclick = () => AISubject.pickLargest();
 }

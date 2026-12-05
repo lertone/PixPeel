@@ -1,22 +1,37 @@
 PixPeel third-party notices
 ===========================
 
-Silueta / U²-Net general subject model
-- Files: renderer/vendor/models/silueta.onnx
+PixPeel itself is licensed under PolyForm Noncommercial 1.0.0 (see LICENSE).
+
+Models downloaded on demand (not bundled with the installer)
+-------------------------------------------------------------
+
+SlimSAM (default AI subject picker)
+- Files: downloaded and cached by Transformers.js at runtime
+- Model: Xenova/slimsam-77-uniform (quantized q8 or fp32)
+- Source: https://huggingface.co/Xenova/slimsam-77-uniform
+- License: Apache License 2.0
+
+Silueta / U²-Net general subject model (optional AI subject picker)
+- Files: models/silueta.onnx in the user data folder (downloaded from the AI panel)
 - Source: https://github.com/danielgatis/rembg (silueta weights), based on U²-Net
   https://github.com/xuebinqin/U-2-Net
 - License: Apache License 2.0
 - Copyright belongs to the original U²-Net / rembg authors.
 
-RVM / Robust Video Matting
-- Files: renderer/vendor/models/rvm.onnx
+RVM / Robust Video Matting (optional video matting model)
+- Files: models/rvm.onnx in the user data folder (downloaded from the video page)
 - Source: https://github.com/PeterL1n/RobustVideoMatting
   (rvm_mobilenetv3_fp32.onnx from the v1.0.0 release)
 - License: GNU General Public License v3.0
 - Copyright belongs to the original RVM authors.
-- Note: PixPeel's source is published in the same repository. Distributing a build
-  that includes this model must comply with GPL-3.0. If you need a non-GPL build,
-  remove this model and the video matting feature.
+- Note: RVM is GPL-3.0 and is deliberately NOT bundled with the installer.
+  Users download it from upstream and use it under GPL-3.0. The full source and
+  license are available at the link above. If you redistribute a build together
+  with this model, you must comply with GPL-3.0.
+
+Bundled components
+------------------
 
 gifenc
 - Files: renderer/vendor/gifenc.global.js
@@ -31,6 +46,21 @@ Real-ESRGAN general x4v3
 ONNX Runtime Web
 - Files: renderer/vendor/ort/*
 - Source: https://github.com/microsoft/onnxruntime
+- License: MIT
+
+pako
+- Files: renderer/vendor/pako.min.js
+- Source: https://github.com/nodeca/pako
+- License: MIT
+
+UPNG.js
+- Files: renderer/vendor/UPNG.js
+- Source: https://github.com/photopea/UPNG.js
+- License: MIT
+
+fflate
+- Files: renderer/vendor/fflate.min.js
+- Source: https://github.com/101arrowz/fflate
 - License: MIT
 
 ImageTracer.js

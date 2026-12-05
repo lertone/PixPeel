@@ -1141,17 +1141,30 @@ async function openFiles(list) {
  * 拆元素页 → 导入并拆解；画板 → 当图层/底图；素材库 → 直接存进库；SVG 库 / SVG 画布 → 当 SVG 处理 */
 const curView = () => { const v = document.querySelector('.view.on'); return v ? v.id : 'v-edit'; };
 const DROP_HINT = { 'v-edit': 'dropToSplit', 'v-video': 'vidDropHint', 'v-lib': 'dropToLib', 'v-svglib': 'dropToSvgLib', 'v-svgcanvas': 'dropToSvgCanvas' };
-['dragover', 'dragenter'].forEach(ev => document.addEventListener(ev, e => {
-  e.preventDefault();
+let dropHintTimer = 0;
+function hideDropHint() {
+  clearTimeout(dropHintTimer); dropHintTimer = 0;
+  const d = $('#drop'); if (d) d.classList.remove('over');
+  const h = $('#dropHint'); if (h) h.classList.remove('on');
+}
+function showDropHint() {
   const d = $('#drop'); if (d) d.classList.add('over');
   const h = $('#dropHint');
   if (h) { h.textContent = t(DROP_HINT[curView()] || 'dropToSplit'); h.classList.add('on'); }
-}));
-['dragleave', 'drop'].forEach(ev => document.addEventListener(ev, e => {
+  /* 拖到窗口外时 dragleave / dragend 不一定触发，用超时兜底，提示不会一直挂在屏幕上 */
+  clearTimeout(dropHintTimer);
+  dropHintTimer = setTimeout(hideDropHint, 1800);
+}
+['dragover', 'dragenter'].forEach(ev => document.addEventListener(ev, e => {
   e.preventDefault();
-  const d = $('#drop'); if (d) d.classList.remove('over');
-  const h = $('#dropHint'); if (h) h.classList.remove('on');
+  showDropHint();
 }));
+['drop', 'dragend'].forEach(ev => document.addEventListener(ev, e => {
+  e.preventDefault();
+  hideDropHint();
+}));
+document.addEventListener('dragleave', e => { if (!e.relatedTarget) hideDropHint(); });
+window.addEventListener('blur', hideDropHint);
 document.addEventListener('drop', async (e) => {
   const files = [...(e.dataTransfer && e.dataTransfer.files || [])].filter(x => x.type && x.type.startsWith('image/'));
   if (!files.length) return;
@@ -1315,12 +1328,11 @@ function gridSelectInit(host) {
   }
   if (head && !bar) {
     bar = document.createElement('span'); bar.className = 'libSelBar'; bar.hidden = true;
-    bar.innerHTML = `<span class="dim libSelN"></span><button class="btn sm" data-gs="clear">${t('libSelClear')}</button><button class="btn sm danger ico" data-gs="del" disabled>${IC.trash}</button>`;
+    bar.innerHTML = `<span class="dim libSelN"></span><button class="btn sm danger ico" data-gs="del" disabled>${IC.trash}</button>`;
     head.appendChild(bar);
   }
   if (bar) bar.onclick = (e) => {
-    const b = e.target.closest('[data-gs]'); if (!b) return;
-    if (b.dataset.gs === 'clear') { sel.clear(); sync(); } else delSel();
+    const b = e.target.closest('[data-gs="del"]'); if (b) delSel();
   };
   if (modeBtn) modeBtn.onclick = () => { multiOn = !multiOn; if (!multiOn) sel.clear(); sync(); };
   const sync = () => {

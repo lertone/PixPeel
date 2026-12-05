@@ -23,6 +23,14 @@ contextBridge.exposeInMainWorld('xapi', {
   saveElements: (o) => inv('save:elements', o),
   saveAs: (o) => inv('save:as', o),
   readAsset: (name) => inv('asset:read', name),
+  modelStatus: (id) => inv('model:status', id),
+  modelRead: (id) => inv('model:read', id),
+  modelDownload: (id) => inv('model:download', id),
+  onModelProgress: (cb) => {
+    const h = (e, p) => cb(p);
+    ipcRenderer.on('model:progress', h);
+    return () => ipcRenderer.removeListener('model:progress', h);
+  },
   listArchive: () => inv('archive:list'),
   saveArchive: (o) => inv('archive:save', o),
   readArchive: (file) => inv('archive:read', file),

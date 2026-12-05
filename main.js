@@ -18,6 +18,7 @@ if (process.platform === 'win32') app.setAppUserModelId(APP.appId);
 const { listLib, listSvg, resolveSafe, safeName, uniquePath, EXT, EXT_SVG } = require('./lib');
 const server = require('./server');
 const updater = require('./updater');
+const models = require('./models');
 
 /* Windows 的窗口图标必须用多尺寸 ICO。
  * 用 1024×1024 的 PNG 的话，Electron 转不出合适的小图标，
@@ -563,7 +564,7 @@ function ipc() {
   ipcMain.handle('open:external', (e, u) => safeExternal(u));
   ipcMain.handle('open:userdata', () => shell.openPath(app.getPath('userData')));
   ipcMain.handle('doc:get', (e, name) => {
-    if (!['CHANGELOG', 'PRIVACY'].includes(name)) return '';
+    if (!['CHANGELOG', 'PRIVACY', 'THIRD-PARTY'].includes(name)) return '';
     const base = path.join(__dirname, 'docs', name);
     for (const f of [lang() === 'zh' ? base + '.zh-CN.md' : null, base + '.md']) {
       if (!f) continue;
@@ -596,6 +597,13 @@ function ipc() {
     const p = SR_ASSETS[String(name || '')];
     if (!p) return null;
     try { return fs.readFileSync(p); } catch (err) { return null; }
+  });
+  /* 可选模型：Silueta / RVM 不进安装包，用户按需下载到 userData/models */
+  ipcMain.handle('model:status', (e, id) => models.status(id));
+  ipcMain.handle('model:read', (e, id) => models.read(id));
+  ipcMain.handle('model:download', async (e, id) => {
+    const r = await models.download(id, (p) => { try { e.sender.send('model:progress', p); } catch (err) { /* window closed */ } });
+    return r;
   });
   ipcMain.handle('archive:list', () => archiveList());
   ipcMain.handle('archive:save', (e, o) => archiveSave(o && o.name, o && o.json));
@@ -648,6 +656,7 @@ function syncLoginItem() {
 
 app.whenReady().then(async () => {
   loadSettings(); applyTheme(); ensureDir(settings.saveDir);
+  models.init();
   syncLoginItem();
   ipc(); createWindow(); buildTray();
   const r = registerHotkeys();
