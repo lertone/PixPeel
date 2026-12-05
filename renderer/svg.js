@@ -115,6 +115,73 @@ function svgSetPaused(root, paused) {
   root.classList.toggle('svgPaused', !!paused);
   try { paused ? root.pauseAnimations() : root.unpauseAnimations(); } catch (e) { }
 }
+/* 画布保存的 SVG 会带着编辑时的 class/style（绝对定位、px 尺寸）。
+   直接当 <img> 或挂到别处会跑出容器甚至整块空白，所以统一清掉。 */
+function svgCleanRoot(node) {
+  const vb = (node.getAttribute('viewBox') || '').trim();
+  if (!vb) {
+    const w = parseFloat(node.getAttribute('width')) || 0, h = parseFloat(node.getAttribute('height')) || 0;
+    if (w > 0 && h > 0) node.setAttribute('viewBox', `0 0 ${w} ${h}`);
+  }
+  node.removeAttribute('style');
+  node.removeAttribute('class');
+  node.removeAttribute('width');
+  node.removeAttribute('height');
+  node.removeAttribute('x');
+  node.removeAttribute('y');
+  return node;
+}
+/* 同一个页面里挂多份 SVG 时，id / 渐变 / 动画引用会互相覆盖，先加前缀。
+   缩略图列表和「多个素材混进画布」都用它。 */
+function nsSvgIds(svg, prefix) {
+  const map = new Map();
+  svg.querySelectorAll('[id]').forEach(n => {
+    const o = n.getAttribute('id'); if (!o || map.has(o)) return;
+    const nw = prefix + o; map.set(o, nw); n.setAttribute('id', nw);
+  });
+  if (!map.size) return;
+  const escRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  svg.querySelectorAll('*').forEach(n => {
+    for (const a of [...n.attributes]) {
+      const nm = a.name.toLowerCase(), v = a.value;
+      if (!v) continue;
+      let nv = v;
+      if (nm === 'begin' || nm === 'end') {
+        for (const [o, nw] of map) nv = nv.replace(new RegExp('\\b' + escRe(o) + '\\b', 'g'), nw);
+      } else if (v.includes('#')) {
+        for (const [o, nw] of map) nv = nv.split('#' + o).join('#' + nw);
+      }
+      if (nv !== v) n.setAttribute(a.name, nv);
+    }
+  });
+  svg.querySelectorAll('style').forEach(st => {
+    let txt = st.textContent;
+    for (const [o, nw] of map) txt = txt.split('#' + o).join('#' + nw);
+    st.textContent = txt;
+  });
+}
+/* 缩略图：用内联 SVG 停在第 0 帧，动画 SVG 也能看到内容；id 加前缀避免多个缩略图互相覆盖 */
+let thumbSeq = 0;
+async function svgThumbInto(box, rel) {
+  try {
+    const bytes = await api.readLib(rel); if (!bytes) return;
+    const svg = svgFromCode(new TextDecoder().decode(bytes));
+    if (!svg) return;
+    svgCleanRoot(svg);
+    nsSvgIds(svg, 't' + (++thumbSeq) + '_');
+    svg.setAttribute('class', 'svgThumb');
+    svg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
+    box.replaceChildren(svg);
+    svgSetPaused(svg, true);
+  } catch (e) { /* 缩略图失败就留空白，不影响列表 */ }
+}
+function svgThumbs(host) {
+  host.querySelectorAll('[data-thumb]').forEach(box => {
+    const rel = box.getAttribute('data-thumb');
+    box.removeAttribute('data-thumb');
+    svgThumbInto(box, rel);
+  });
+}
 async function svgPreview(rel) {
   try {
     const bytes = await api.readLib(rel); if (!bytes) throw new Error('read failed');
@@ -131,8 +198,7 @@ async function svgPreview(rel) {
     document.body.appendChild(m);
     $('#svpvName').textContent = rel.split('/').pop();
     const host = $('#svpvStage');
-    const node = document.importNode(svg, true);
-    node.removeAttribute('width'); node.removeAttribute('height');
+    const node = svgCleanRoot(document.importNode(svg, true));
     node.setAttribute('class', 'svpvSvg');
     node.setAttribute('preserveAspectRatio', 'xMidYMid meet');
     host.appendChild(node);
@@ -156,20 +222,22 @@ const SvgLib = (() => {
     const groups = {};
     for (const it of list) { const g = it.group || t('noGroup'); (groups[g] = groups[g] || []).push(it); }
     el.innerHTML = `<div class="page"><div class="libHead"><h2 class="pt">${t('svgLibTitle')}</h2><span class="sp"></span>
-      <button class="btn" id="svgImp">${t('svgImpBtn')}</button><button class="btn" id="svgPaste">${t('svgPasteBtn')}</button><button class="btn ghost" id="svgRef">${t('libRefresh')}</button><button class="btn danger" id="svgClear">${t('libClear')}</button></div>
+      <button class="btn" id="svgLibImp">${t('svgImpBtn')}</button><button class="btn" id="svgLibPaste">${t('svgPasteBtn')}</button><button class="btn ghost" id="svgLibRef">${t('libRefresh')}</button><button class="btn danger" id="svgLibClear">${t('libClear')}</button></div>
       <p class="lead">${t('svgLibLead', { n: list.length })}</p>
       ${list.length ? Object.entries(groups).map(([g, items]) => `<div class="gh"><b>${esc(g)}</b><span>${t('nItems', { n: items.length })}</span></div>
         <div class="grid">${items.map(it => `<div class="cell" data-rel="${esc(it.rel)}">
-          <div class="im"><img loading="lazy" src="${esc(it.url)}"></div>
+          <div class="im" data-thumb="${esc(it.rel)}"></div>
           <div class="nm" title="${esc(it.name)}">${esc(it.name)}</div>
           <div class="bar"><button class="btn sm" data-act="open" title="${t('svgEditTip')}">${t('svgEdit')}</button>
           <button class="btn sm" data-act="reveal" title="${t('revealTip')}">${t('reveal')}</button>
           <button class="btn sm danger ico" data-act="del" title="${t('delTip')}" aria-label="${t('del')}">${IC.trash}</button></div></div>`).join('')}</div>`).join('')
         : `<div class="blank"><b>${t('svgLibEmptyT')}</b><span>${t('svgLibEmptyD')}</span></div>`}</div>`;
-    $('#svgImp').onclick = pick;
-    $('#svgPaste').onclick = paste;
-    $('#svgRef').onclick = render;
-    $('#svgClear').onclick = () => clearAllPending('#v-svglib', 'libClearUndo', 'libCleared');
+    const q = (sel) => el.querySelector(sel);
+    q('#svgLibImp').onclick = pick;
+    q('#svgLibPaste').onclick = paste;
+    q('#svgLibRef').onclick = render;
+    q('#svgLibClear').onclick = () => clearAllPending('#v-svglib', 'libClearUndo', 'libCleared');
+    svgThumbs(el);
     el.onclick = async (e) => {
       const cell = e.target.closest('.cell'); if (!cell) return;
       const rel = cell.dataset.rel, b = e.target.closest('[data-act]');
@@ -253,6 +321,13 @@ const SvgCanvas = (() => {
 
   function openSvg(svg, name) {
     S.svg = svg; S.name = name || 'svg';
+    /* 旧版本保存的文件会带画布编辑态（绝对定位样式、svSvg 类、data-sg 层标记）。
+       挂载前先清掉，否则画布上会再套一层 data-sg，导出分层时索引会错位。 */
+    svg.querySelectorAll('[data-sg]').forEach(n => n.removeAttribute('data-sg'));
+    svg.removeAttribute('style');
+    svg.removeAttribute('class');
+    svg.removeAttribute('x');
+    svg.removeAttribute('y');
     /* 从「拆元素」导出的分层 SVG 每层都是 <image> 内嵌位图，不是矢量路径。
        这里标出来，免得用户以为放大不糊。 */
     S.bitmap = !!svg.querySelector('image');
@@ -310,38 +385,13 @@ const SvgCanvas = (() => {
       const list = await api.listSvg();
       if (!list.length) { el.innerHTML = `<div class="tip">${t('svMatsEmpty')}</div>`; return; }
       el.innerHTML = list.map(it => `<button class="sv-mat" data-rel="${esc(it.rel)}" title="${esc(it.name)}">
-        <span class="im"><img loading="lazy" src="${esc(it.url)}"></span><b>${esc(it.name)}</b></button>`).join('');
+        <span class="im" data-thumb="${esc(it.rel)}"></span><b>${esc(it.name)}</b></button>`).join('');
+      svgThumbs(el);
       el.onclick = (e) => { const b = e.target.closest('.sv-mat'); if (b) addAsset(b.dataset.rel); };
     } catch (e) { el.innerHTML = `<div class="tip">${t('svMatsEmpty')}</div>`; }
   }
   /* 多个 SVG 混在一个画布时，id / 渐变 / 动画引用会互相覆盖，先加前缀 */
-  function nsIds(svg, prefix) {
-    const map = new Map();
-    svg.querySelectorAll('[id]').forEach(n => {
-      const o = n.getAttribute('id'); if (!o || map.has(o)) return;
-      const nw = prefix + o; map.set(o, nw); n.setAttribute('id', nw);
-    });
-    if (!map.size) return;
-    const escRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    svg.querySelectorAll('*').forEach(n => {
-      for (const a of [...n.attributes]) {
-        const nm = a.name.toLowerCase(), v = a.value;
-        if (!v) continue;
-        let nv = v;
-        if (nm === 'begin' || nm === 'end') {
-          for (const [o, nw] of map) nv = nv.replace(new RegExp('\\b' + escRe(o) + '\\b', 'g'), nw);
-        } else if (v.includes('#')) {
-          for (const [o, nw] of map) nv = nv.split('#' + o).join('#' + nw);
-        }
-        if (nv !== v) n.setAttribute(a.name, nv);
-      }
-    });
-    svg.querySelectorAll('style').forEach(st => {
-      let txt = st.textContent;
-      for (const [o, nw] of map) txt = txt.split('#' + o).join('#' + nw);
-      st.textContent = txt;
-    });
-  }
+  const nsIds = nsSvgIds;
   async function addAsset(rel) {
     try {
       const bytes = await api.readLib(rel); if (!bytes) throw new Error('read failed');
@@ -866,6 +916,13 @@ const SvgCanvas = (() => {
     const svg = S.svg.cloneNode(true);
     const gs = [...svg.querySelectorAll('g[data-sg]')];
     gs.forEach((g, i) => { if (onlyIdx != null && i !== onlyIdx) g.remove(); });
+    /* data-sg、画布定位样式、svSvg 类都是编辑态，不能写进文件：
+       否则下次预览 / 缩略图会被绝对定位带出容器，重开画布也会多套一层 g。 */
+    gs.forEach(g => g.removeAttribute('data-sg'));
+    svg.removeAttribute('class');
+    svg.removeAttribute('style');
+    svg.removeAttribute('x');
+    svg.removeAttribute('y');
     svg.setAttribute('xmlns', SVGNS); svg.setAttribute('width', S.w); svg.setAttribute('height', S.h);
     svg.setAttribute('viewBox', `0 0 ${S.w} ${S.h}`);
     return '<?xml version="1.0" encoding="UTF-8"?>\n' + new XMLSerializer().serializeToString(svg);
